@@ -1,4 +1,5 @@
 import { raw } from './api'
+import { pieces } from './pieces'
 
 let ctx: AudioContext | null = null
 const audio = () => (ctx ??= new AudioContext())
@@ -16,6 +17,8 @@ const fetchSpeech = (text: string, signal?: AbortSignal) => raw('POST', '/tts', 
 export class Speaker {
   onlevel: (v: number) => void = () => {}
   onerror: (e: Error) => void = () => {}
+  /** Read an answer in few long pieces once it is complete: for voices that count requests. */
+  whole = false
   private buf = ''
   private gen = 0
   private begun = false
@@ -25,13 +28,14 @@ export class Speaker {
 
   push(t: string) {
     this.buf += t
+    if (this.whole) return
     let m: RegExpExecArray | null
     // The first words may end at a comma: he starts to speak sooner.
     while ((m = (this.begun ? /^[\s\S]{4,}?[。！？!?\n]+/ : /^[\s\S]{4,}?[。！？!?\n]+|^[\s\S]{9,}?[，；：]/).exec(this.buf))) { this.begun = true; this.buf = this.buf.slice(m[0].length); this.say(m[0]) }
   }
   /** Read one fixed line with the saved voice. */
   line(t: string) { this.stop(); this.say(t) }
-  flush() { const t = this.buf; this.buf = ''; this.begun = false; this.say(t) }
+  flush() { const t = this.buf; this.buf = ''; this.begun = false; for (const p of this.whole ? pieces(t) : [t]) this.say(p) }
   stop() {
     this.gen++; this.buf = ''; this.begun = false; this.abort.abort(); this.abort = new AbortController()
     this.node?.stop(); this.node = null

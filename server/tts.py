@@ -1,5 +1,5 @@
 """A human-sounding voice that runs on this machine. What JARVIS reads aloud are memories, so they need not leave it."""
-import hashlib, importlib.util, io, platform, shutil, sys, threading
+import base64, functools, hashlib, importlib.util, io, platform, shutil, sys, threading, wave
 from concurrent.futures import Future, ThreadPoolExecutor
 import httpx
 from . import config
@@ -40,6 +40,37 @@ def _speak(text: str, person: str, gone: threading.Event) -> bytes:
     b = io.BytesIO()
     wavfile.write(b, model.sample_rate, (np.clip(np.concatenate(parts), -1, 1) * 32767).astype(np.int16))
     mx.clear_cache()
+    return b.getvalue()
+
+
+GEMINI_MODEL = "gemini-3.8-flash-tts"
+GEMINI_VOICES = ["Charon"]
+GEMINI_STYLE = "中文普通话。像高度智能的私人管家：低沉、冷静、精准，吐字清晰，语速适中略快，克制而礼貌。"
+
+
+@functools.lru_cache(maxsize=32)                   # hearing the same words again costs no request
+def gemini(text: str, key: str, voice: str = "Charon") -> bytes:
+    """Charon over Google's cloud voice; the words are sent to Gemini. The style has its own field: inside the text it is read aloud."""
+    body = {"contents": [{"role": "user", "parts": [{"text": text.replace("\n", " "), "speechMetadata": {"style": GEMINI_STYLE}}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+    try:
+        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+                       headers={"x-goog-api-key": key}, json=body, timeout=httpx.Timeout(90, connect=8))
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"连不上 Gemini（{type(e).__name__}），检查网络代理") from e
+    if r.status_code == 429:
+        raise RuntimeError("Charon 今天的免费额度用完了" if "PerDay" in r.text else "Charon 请求太频繁或额度不足，稍后再试")
+    if r.status_code != 200:
+        raise RuntimeError(f"Gemini 语音返回 {r.status_code}：{r.text[:160]}")
+    try:
+        pcm = b"".join(base64.b64decode(p["inlineData"]["data"]) for p in r.json()["candidates"][0]["content"]["parts"] if "inlineData" in p)
+    except (KeyError, IndexError, ValueError) as e:
+        raise RuntimeError("Gemini 语音格式异常") from e
+    if not pcm:
+        raise RuntimeError("Gemini 没有返回声音")
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(pcm)
     return b.getvalue()
 
 

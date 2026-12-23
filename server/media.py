@@ -174,6 +174,11 @@ def say(text: str, gone: threading.Event | None = None) -> tuple[bytes, str]:
     if config.relay_speech(s):
         r = _relay(s, "/tts", json={"text": text, "voice_id": s["speech_voice"], "language": "zh"})
         return r.content, "audio/mpeg"
+    if config.gemini_speech(s):
+        try:
+            return tts.gemini(text, s["speech_key"], s["speech_voice"] if s["speech_voice"] in tts.GEMINI_VOICES else "Charon"), "audio/wav"
+        except RuntimeError as e:                  # another voice would pass for Charon: stay silent and say why
+            raise SpeechError(str(e)) from e
     if s["speaker"] and tts.ready():
         try:
             return tts.submit(text, s["speaker"], gone).result(), "audio/wav"

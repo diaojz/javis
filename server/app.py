@@ -19,7 +19,7 @@ def warm():
         embed.query("预热")
         embed.rerank("预热", ["预热"])
         s = config.load()
-        if s["speaker"] and not config.relay_speech(s):
+        if s["speaker"] and not config.relay_speech(s) and not config.gemini_speech(s):
             tts.warm()
         m = config.llm()
         if m["provider"] == "ollama":
@@ -121,7 +121,7 @@ def system():
     if ps and s["active"] not in [p["id"] for p in ps]:
         s = config.save({"active": ps[0]["id"]})
     return {"personas": ps, "active": s["active"] if ps else "",
-            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "voices": media.RELAY_VOICES, "people": tts.PEOPLE if tts.ready() else {}}, "settings": public(s)}
+            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "gemini": config.gemini_speech(s), "voices": media.RELAY_VOICES + tts.GEMINI_VOICES, "people": tts.PEOPLE if tts.ready() else {}}, "settings": public(s)}
 
 
 class Settings(BaseModel):
@@ -131,7 +131,7 @@ class Settings(BaseModel):
     api_key: str | None = None
     local_url: str | None = Field(None, pattern="^https?://")
     local_model: str | None = None
-    speech: str | None = Field(None, pattern="^(relay|local)$")
+    speech: str | None = Field(None, pattern="^(relay|gemini|local)$")
     speech_url: str | None = Field(None, pattern="^(https?://|$)")
     speech_key: str | None = None
     speech_voice: str | None = Field(None, pattern="^[A-Za-z0-9_-]{1,64}$")
@@ -169,7 +169,8 @@ def check(what: str):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "a.bin"
             p.write_bytes(audio)
-            return {"relay": config.relay_speech(config.load()), "said": said, "text": media.hear(p)}
+            s = config.load()
+            return {"relay": config.relay_speech(s), "gemini": config.gemini_speech(s), "said": said, "text": media.hear(p)}
     raise HTTPException(404)
 
 

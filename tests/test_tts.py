@@ -60,3 +60,32 @@ def test_disconnect_leaves_the_line(monkeypatch):
     class Req:
         async def receive(self): return {"type": "http.disconnect"}
     assert asyncio.run(api.read_aloud(api.Say(text="你好"), Req())).body == b""
+
+
+class Reply:
+    def __init__(self, code, data): self.status_code, self.data, self.text = code, data, str(data)
+    def json(self): return self.data
+
+
+def test_charon_style_is_not_part_of_the_words(client, monkeypatch):
+    sent = []
+    audio = {"candidates": [{"content": {"parts": [{"inlineData": {"data": "AAAA"}}]}}]}
+    monkeypatch.setattr(tts.httpx, "post", lambda url, **k: sent.append((url, k)) or Reply(200, audio))
+    tts.gemini.cache_clear()
+    config.save({"speech": "gemini", "speech_key": "secret-k", "speech_voice": "Charon"})
+    for _ in range(2):
+        assert client.post("/api/tts", json={"text": "系统正常"}).content[:4] == b"RIFF"
+    assert len(sent) == 1                          # the second time comes from memory
+    url, k = sent[0]
+    part = k["json"]["contents"][0]["parts"][0]
+    assert part["text"] == "系统正常" and part["speechMetadata"]["style"] and "secret-k" not in url
+
+
+def test_no_other_voice_stands_in_for_charon(client, monkeypatch, plain):
+    monkeypatch.setattr(tts, "ready", lambda: True)
+    monkeypatch.setattr(tts, "submit", lambda *a: done(b"human"))
+    monkeypatch.setattr(tts.httpx, "post", lambda url, **k: Reply(429, {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}))
+    tts.gemini.cache_clear()
+    config.save({"speech": "gemini", "speech_key": "k", "speech_voice": "Charon"})
+    r = client.post("/api/tts", json={"text": "你好"})
+    assert r.status_code == 502 and "免费额度" in r.json()["detail"]

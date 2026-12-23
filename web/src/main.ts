@@ -201,8 +201,9 @@ async function boot() {
   talk.hidden = false; insets()
   who.textContent = p.name
   llm.textContent = DEMO ? '数据只在本页，不会上传' : s.llm.fallback ? '云端 API 还没填密钥，暂用本机模型' : s.llm.ok ? `${s.llm.model} · ${s.llm.local ? '本机运行' : '云端'}` : `模型 ${s.llm.model || '未设置'} 不可用，去设置`
+  speaker.whole = s.speech.gemini
   llm.classList.toggle('bad', !s.llm.ok || s.llm.fallback)
-  hud.set({ 模型: s.llm.model, 语音: s.speech.relay ? `云端 ${s.settings.speech_voice}` : '本机' })
+  hud.set({ 模型: s.llm.model, 语音: s.speech.relay || s.speech.gemini ? `云端 ${s.settings.speech_voice}` : '本机' })
   modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = `${p.name}的分身`
   mask.wear(p.id)
   await refresh()

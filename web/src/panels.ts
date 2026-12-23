@@ -348,8 +348,8 @@ const settings: Panel = async (c, box, alive) => {
   }
   provider.addEventListener('change', fill); url.addEventListener('input', sync); fill()
 
-  const speech = h('select', {}, h('option', { value: 'relay' }, '云端语音 API'), h('option', { value: 'local' }, '本机语音（推荐）'))
-  speech.value = c.sys.speech.relay ? 'relay' : 'local' // what is really in use: without a key the relay is not
+  const speech = h('select', {}, h('option', { value: 'gemini' }, 'Gemini Charon（低沉·钢铁侠）'), h('option', { value: 'relay' }, '云端语音 API'), h('option', { value: 'local' }, '本机语音（推荐）'))
+  speech.value = c.sys.speech.gemini ? 'gemini' : c.sys.speech.relay ? 'relay' : 'local' // what is really in use: without a key the relay is not
   const sUrl = h('input', { value: s.speech_url, type: 'url' }), sKey = h('input', { type: 'password', autocomplete: 'off', placeholder: s.speech_key ? '已保存，留空则不变' : '填入语音服务 API Key' })
   const sVoice = h('select', {}, [...new Set([s.speech_voice, ...c.sys.speech.voices])].map(v => h('option', { value: v }, v)))
   sVoice.value = s.speech_voice
@@ -359,9 +359,11 @@ const settings: Panel = async (c, box, alive) => {
   const people = Object.entries(c.sys.speech.people), speaker = h('select', {}, people.map(([id, about]) => h('option', { value: id }, about)), h('option', { value: '' }, '系统声音'))
   speaker.value = people.some(([id]) => id === s.speaker) ? s.speaker : ''
   const relayBox = h('div', { class: 'panel' }, field('地址', sUrl), field('语音 API key', sKey, '和对话模型的密钥分开。没填时先用本机语音'), field('声音', sVoice), h('p', { class: 'hint' }, '说的话和要朗读的文字会发送给这个服务。导入的录音仍在本机识别。'))
+  const gKey = h('input', { type: 'password', autocomplete: 'off', placeholder: s.speech_key ? '已保存，留空则不变' : '填入 Gemini API Key' })
+  const geminiBox = h('div', { class: 'panel' }, field('Gemini API key', gKey, '声音固定为 Charon。没填或额度用完时退回本机声音'), h('p', { class: 'hint' }, '要朗读的文字会发送给 Google Gemini。导入的录音仍在本机识别。'))
   const sysBox = h('div', { class: 'panel' }, field('系统声音', voice), field('语速', rate))
   const ownBox = h('div', { class: 'panel' }, field('朗读声音', speaker, people.length ? '真人声在本机合成，文字不会离开这台电脑' : '运行 ./jarvis setup 可以装上真人声'), sysBox)
-  const syncSpeech = () => { relayBox.hidden = speech.value !== 'relay'; ownBox.hidden = !relayBox.hidden; sysBox.hidden = speech.value === 'local' && !!speaker.value }
+  const syncSpeech = () => { relayBox.hidden = speech.value !== 'relay'; geminiBox.hidden = speech.value !== 'gemini'; ownBox.hidden = !relayBox.hidden && !geminiBox.hidden; sysBox.hidden = speech.value === 'local' && !!speaker.value }
   speech.addEventListener('change', syncSpeech); speaker.addEventListener('change', syncSpeech); syncSpeech()
   const caption = h('input', { type: 'checkbox', checked: s.caption_media })
   const save = async (b: Partial<Omit<Settings, 'api_key' | 'speech_key'>> & { api_key?: string; speech_key?: string }) => { c.sys.settings = await patch<Settings>('/settings', b) }
@@ -382,13 +384,14 @@ const settings: Panel = async (c, box, alive) => {
       const r = await post<{ model: string; local: boolean; text: string }>('/check/llm')
       toast(`${r.model}（${r.local ? '本机' : '云端'}）：${r.text}`)
     }) }, '保存并测试')),
-    h('h3', {}, '语音'), field('服务', speech), relayBox, ownBox,
+    h('h3', {}, '语音'), field('服务', speech), geminiBox, relayBox, ownBox,
     h('label', { class: 'check' }, caption, '导入照片和视频时，用本机模型描述画面'),
     h('div', { class: 'row end' }, h('button', { type: 'button', onclick: act(async () => {
-      await save({ speech: speech.value as Settings['speech'], speech_url: sUrl.value.trim().replace(/\/+$/, ''), speech_voice: sVoice.value, ...(people.length ? { speaker: speaker.value } : {}), voice: voice.value, speech_rate: +rate.value, caption_media: caption.checked, ...(sKey.value ? { speech_key: sKey.value.trim() } : {}) })
+      const gem = speech.value === 'gemini'
+      await save({ speech: speech.value as Settings['speech'], speech_voice: gem ? 'Charon' : sVoice.value, ...(gem ? { speech_url: 'https://generativelanguage.googleapis.com' } : { speech_url: sUrl.value.trim().replace(/\/+$/, '') }), ...(people.length ? { speaker: speaker.value } : {}), voice: voice.value, speech_rate: +rate.value, caption_media: caption.checked, ...((gem ? gKey : sKey).value ? { speech_key: (gem ? gKey : sKey).value.trim() } : {}) })
       const r = await post<{ relay: boolean; said: string; text: string }>('/check/speech')
       await c.reboot(); c.show('settings'); c.say(r.said)
-      toast(`${r.relay ? '云端' : '本机'}语音可用，听写结果：${r.text || '空'}`)
+      toast(`${r.relay || c.sys.speech.gemini ? '云端' : '本机'}语音可用，听写结果：${r.text || '空'}`)
     }) }, '保存并试听')),
     h('h3', {}, '备份'), h('p', { class: 'hint' }, `${num(c.stats.docs)} 份资料，占用 ${size(c.stats.bytes)}。备份文件用密码加密，忘记密码就打不开。`),
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'ghost', onclick: exportDialog }, '导出备份'), h('button', { type: 'button', class: 'ghost', onclick: () => restoreDialog(c.reboot) }, '从备份恢复')),

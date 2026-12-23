@@ -23,7 +23,7 @@ DEFAULTS = {
     "api_key": "",
     "local_url": "http://127.0.0.1:11434",      # Ollama: optional, and the stand-in until an API key is saved
     "local_model": "qwen2.5:7b",
-    "speech": "local",                          # relay | local
+    "speech": "local",                          # relay | gemini | local
     "speech_url": "",
     "speech_key": "",
     "speech_voice": "alloy",
@@ -69,6 +69,10 @@ def llm(s: dict | None = None) -> dict:
 
 def relay_speech(s: dict) -> bool:
     return s["speech"] == "relay" and bool(s["speech_url"] and s["speech_key"])
+
+
+def gemini_speech(s: dict) -> bool:
+    return s["speech"] == "gemini" and bool(s["speech_key"])
 
 
 def v1(url: str) -> str:
