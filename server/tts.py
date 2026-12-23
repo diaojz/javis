@@ -6,37 +6,59 @@ from . import config
 
 NAME = "Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"                      # Apache-2.0
 DIR = config.MODELS / "tts" / NAME
-PEOPLE = {"uncle_fu": "低沉稳重（男）", "dylan": "清朗自然（男）", "ryan": "明快有力（男）", "serena": "温柔（女）", "vivian": "明亮（女）"}
+VOX = config.MODELS / "tts" / "VoxCPM2-8bit"                       # Apache-2.0
+SCHOLAR = config.ROOT / "server/voices/scholar.wav"               # a designed voice, nobody's own; every sentence is read after it
+PEOPLE = {"scholar": "知性从容（男）", "uncle_fu": "低沉稳重（男）", "dylan": "清朗自然（男）", "ryan": "明快有力（男）", "serena": "温柔（女）", "vivian": "明亮（女）"}
 STYLE = "沉稳温和，像一位可靠的私人管家，语速自然，不夸张。"
 # MLX streams are bound to a thread, so the voice owns one. It also keeps sentences in order.
 _pool = ThreadPoolExecutor(1, thread_name_prefix="tts")
-_model = None
+_model, _held = None, None                         # one model at a time: each takes several GB
 
 
 def ready() -> bool:
     return sys.platform == "darwin" and platform.machine() == "arm64" and DIR.exists() and importlib.util.find_spec("mlx_audio") is not None
 
 
-def _load():
-    global _model
-    if _model is None:
+def people() -> dict:
+    return {k: v for k, v in PEOPLE.items() if k != "scholar" or VOX.exists()} if ready() else {}
+
+
+def _how(text: str, person: str) -> dict:
+    # A run-away reading is cut, a normal one never. Chinese has about four characters a second;
+    # Qwen3-TTS spends 12.5 tokens on a second, VoxCPM2 about 6.
+    if person == "scholar":
+        return {"ref_audio": str(SCHOLAR), "max_tokens": min(1000, 30 + 4 * len(text))}
+    return {"voice": person, "lang_code": "chinese", "instruct": STYLE, "max_tokens": min(1500, 60 + 8 * len(text))}
+
+
+def _load(person: str = "uncle_fu"):
+    global _model, _held
+    want = VOX if person == "scholar" else DIR
+    if _held != want:
+        import mlx.core as mx
         from mlx_audio.tts.utils import load_model
-        _model = load_model(DIR)
-        list(_model.generate("你好。", voice="uncle_fu", lang_code="chinese", max_tokens=60))       # compile once, before anybody waits
+        if not want.exists():
+            raise RuntimeError(f"没有安装 {want.name}，请运行 ./jarvis setup")
+        _model = _held = None
+        mx.clear_cache()
+        m = load_model(want)
+        if person == "scholar":                       # the sample is the same for every sentence: listen to it once
+            heard = m._encode_wav(str(SCHOLAR), padding_mode="right")
+            m._encode_wav = lambda *a, **k: heard
+        list(m.generate("你好。", **_how("你好。", person)))       # compile once, before anybody waits
+        _model, _held = m, want
     return _model
 
 
 def _speak(text: str, person: str, gone: threading.Event) -> bytes:
     import mlx.core as mx, numpy as np
     from scipy.io import wavfile
-    model = _load()
     if gone.is_set():
         return b""
+    model = _load(person)
     mx.random.seed(7)                              # the same mood in every sentence
-    # Speech has 12.5 tokens a second and Chinese about four characters: a run-away reading is cut, a normal one never.
-    limit = min(1500, 60 + 8 * len(text))
     parts = [np.array(r.audio, dtype=np.float32).reshape(-1) for r in
-             model.generate(text.replace("\n", " "), voice=person, lang_code="chinese", instruct=STYLE, max_tokens=limit)]
+             model.generate(text.replace("\n", " "), **_how(text, person))]
     b = io.BytesIO()
     wavfile.write(b, model.sample_rate, (np.clip(np.concatenate(parts), -1, 1) * 32767).astype(np.int16))
     mx.clear_cache()
@@ -79,17 +101,18 @@ def submit(text: str, person: str, gone: threading.Event | None = None) -> Futur
     return _pool.submit(_speak, text, person if person in PEOPLE else "uncle_fu", gone or threading.Event())
 
 
-def warm():
-    if ready():
-        _pool.submit(_load).result()
+def warm(person: str = "uncle_fu"):
+    if person in people():
+        _pool.submit(_load, person).result()
 
 
-def download():
+def download(to_dir=None):
     """ModelScope first, which is fast in China; every file is checked against the hash that Hugging Face publishes."""
-    if DIR.exists():
+    home = to_dir or DIR
+    if home.exists():
         return
     import os
-    repo, hub, part = "mlx-community/" + NAME, os.environ["HF_ENDPOINT"], DIR.with_name(NAME + ".part")
+    repo, hub, part = "mlx-community/" + home.name, os.environ["HF_ENDPOINT"], home.with_name(home.name + ".part")
     with httpx.Client(follow_redirects=True, timeout=60) as c:
         files = c.get(f"{hub}/api/models/{repo}/tree/main?recursive=true").raise_for_status().json()
         for f in files:
@@ -112,4 +135,4 @@ def download():
                     tmp.replace(to); break
             else:
                 raise RuntimeError(f"语音模型下载失败：{f['path']}，请重新运行 ./jarvis setup")
-    shutil.move(part, DIR)
+    shutil.move(part, home)

@@ -20,7 +20,7 @@ def warm():
         embed.rerank("预热", ["预热"])
         s = config.load()
         if s["speaker"] and not config.relay_speech(s) and not config.gemini_speech(s):
-            tts.warm()
+            tts.warm(s["speaker"])
         m = config.llm()
         if m["provider"] == "ollama":
             httpx.post(m["url"] + "/api/generate", timeout=180,
@@ -121,7 +121,7 @@ def system():
     if ps and s["active"] not in [p["id"] for p in ps]:
         s = config.save({"active": ps[0]["id"]})
     return {"personas": ps, "active": s["active"] if ps else "",
-            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "gemini": config.gemini_speech(s), "voices": media.RELAY_VOICES + tts.GEMINI_VOICES, "people": tts.PEOPLE if tts.ready() else {}}, "settings": public(s)}
+            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "gemini": config.gemini_speech(s), "voices": media.RELAY_VOICES + tts.GEMINI_VOICES, "people": tts.people()}, "settings": public(s)}
 
 
 class Settings(BaseModel):

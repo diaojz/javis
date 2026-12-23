@@ -25,6 +25,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(embed, "query", _vec)
     monkeypatch.setattr(embed, "rerank", lambda q, ts: [float(_vec(q) @ _vec(t)) for t in ts])
     monkeypatch.setattr(api, "warm", lambda: None)
+    monkeypatch.setattr(tts, "VOX", tmp_path / "vox")
     monkeypatch.setattr(tts, "DIR", tmp_path / "tts")                  # 不加载本机真实的语音模型
     config.VAULTS.mkdir()
     config.save({"local_url": "http://127.0.0.1:9"})                  # 不碰本机真实的 Ollama

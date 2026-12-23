@@ -46,7 +46,7 @@ def test_abandoned_sentence_is_not_synthesised(monkeypatch):
     class Model:
         sample_rate = 24000
         def generate(self, *a, **k): raise AssertionError("不该合成")
-    monkeypatch.setattr(tts, "_load", lambda: Model())
+    monkeypatch.setattr(tts, "_load", lambda *a: Model())
     gone = threading.Event(); gone.set()
     assert tts.submit("没人听了", "uncle_fu", gone).result(5) == b""
 
@@ -60,6 +60,28 @@ def test_disconnect_leaves_the_line(monkeypatch):
     class Req:
         async def receive(self): return {"type": "http.disconnect"}
     assert asyncio.run(api.read_aloud(api.Say(text="你好"), Req())).body == b""
+
+
+def test_scholar_reads_after_its_sample(monkeypatch):
+    import numpy as np
+    seen = []
+    class Model:
+        sample_rate = 48000
+        def generate(self, text, **k):
+            seen.append(k); yield type("R", (), {"audio": np.zeros(480)})
+    monkeypatch.setattr(tts, "_load", lambda who: seen.append(who) or Model())
+    monkeypatch.setitem(__import__("sys").modules, "mlx", type("M", (), {}))
+    core = type("C", (), {"random": type("R", (), {"seed": staticmethod(lambda n: None)}), "clear_cache": staticmethod(lambda: None)})
+    monkeypatch.setitem(__import__("sys").modules, "mlx.core", core); __import__("sys").modules["mlx"].core = core
+    assert tts.submit("你好", "scholar").result(5)[:4] == b"RIFF"
+    assert seen[0] == "scholar" and seen[1]["ref_audio"] == str(tts.SCHOLAR) and "voice" not in seen[1] and tts.SCHOLAR.exists()
+
+
+def test_scholar_is_offered_only_when_installed(monkeypatch, tmp_path):
+    monkeypatch.setattr(tts, "ready", lambda: True)
+    assert "scholar" not in tts.people() and "uncle_fu" in tts.people()
+    tts.VOX.mkdir()
+    assert "scholar" in tts.people()
 
 
 class Reply:
