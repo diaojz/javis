@@ -1,4 +1,4 @@
-/** The inside of the helmet: visor frame, targeting rings around the sky, a mask that lights up when JARVIS speaks. */
+/** The inside of the helmet: visor frame, targeting rings around the sky, a ribbed mask whose iris lights up when JARVIS speaks. */
 const NS = 'http://www.w3.org/2000/svg'
 type Attrs = Record<string, string | number>
 function s(tag: string, a: Attrs = {}, ...kids: SVGElement[]) {
@@ -11,18 +11,23 @@ const poly = (ps: number[][]) => 'M' + ps.map(p => p.map(n => n.toFixed(1)).join
 /** Points for the left half, top to bottom; the right half is its mirror. */
 const mirror = (half: number[][]) => [...half, ...half.map(([x, y]) => [-x, y]).reverse()]
 
-const FACE = mirror([[0, -150], [-46, -146], [-84, -122], [-100, -74], [-103, -10], [-94, 52], [-76, 96], [-50, 136], [-26, 150], [0, 150]])
-const EYE = [[-80, -14], [-26, -4], [-22, 8], [-34, 15], [-72, 6]]
-const PLATES = [
-  [[-46, -146], [-34, -82], [-14, -52], [14, -52], [34, -82], [46, -146]],
-  [[-100, -74], [-62, -44], [-16, -28], [0, -22], [16, -28], [62, -44], [100, -74]],
-  [[-94, 52], [-58, 38], [-38, 74], [-50, 136]], [[94, 52], [58, 38], [38, 74], [50, 136]],
-  [[-38, 74], [-20, 62], [20, 62], [38, 74]], [[-30, 98], [30, 98]], [[-14, -20], [-10, 40], [-20, 62]], [[14, -20], [10, 40], [20, 62]],
-]
+/** The mask, 弦面: curved ribs like the staves of an instrument, parting around one off-centre iris. */
+const IRIS = { x: 25, y: -36, r: 31 }
+function rib(t: number) {
+  const ps: string[] = []
+  for (let i = 0; i <= 48; i++) {
+    const u = i / 48, y = -150 + 300 * u, wide = 106 * Math.sin(Math.PI * u ** 0.72) ** 0.8
+    const x = t * wide + 9 * Math.sin(Math.PI * u) * (1 - t * t), dx = x - IRIS.x, dy = y - IRIS.y, d = Math.hypot(dx, dy) || 1
+    const push = Math.sqrt(d * d + (IRIS.r + 7) ** 2 * Math.exp(-((d / 75) ** 2))) / d     // flow around the iris
+    ps.push(`${(IRIS.x + dx * push).toFixed(1)} ${(IRIS.y + dy * push).toFixed(1)}`)
+  }
+  return 'M' + ps.join('L')
+}
+const RIBS = Array.from({ length: 23 }, (_, i) => rib(-1 + i / 11))
 function face(cls: string) {
-  const open = (ps: number[][]) => 'M' + ps.map(p => p.join(' ')).join('L')
-  return s('g', { class: cls }, s('path', { class: 'shell', d: poly(FACE) }), ...PLATES.map(p => s('path', { class: 'seam', d: open(p) })),
-    ...[EYE, EYE.map(([x, y]) => [-x, y])].map(e => s('path', { class: 'eye', d: poly(e) })))
+  const blades = Array.from({ length: 9 }, (_, i) => s('path', { class: 'blade', transform: `rotate(${i * 40})`, d: `M${IRIS.r} 0Q${IRIS.r * 0.62} ${IRIS.r * 0.1} ${IRIS.r * 0.2} ${IRIS.r * 0.42}` }))
+  return s('g', { class: cls }, ...RIBS.map((d, i) => s('path', { class: i % 22 ? 'rib' : 'rib edge', d })),
+    s('g', { transform: `translate(${IRIS.x} ${IRIS.y})` }, s('circle', { class: 'edge', r: IRIS.r }), s('g', { class: 'iris' }, ...blades), s('circle', { class: 'eye', r: IRIS.r * 0.3 })))
 }
 
 export class Hud {

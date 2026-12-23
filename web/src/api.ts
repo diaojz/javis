@@ -16,6 +16,9 @@ export interface Interview { groups: { name: string; items: { q: string; done: b
 export interface Turn { id: number; role: 'user' | 'assistant'; text: string; sources: number[]; ts: number }
 export type Mode = 'jarvis' | 'twin'
 
+/** True only in the public showcase build (`npm run build:demo`). */
+export const DEMO = import.meta.env.MODE === 'demo'
+
 export const KIND: Record<string, string> = { chat: '聊天', note: '笔记', post: '发帖', voice: '语音', video: '视频', image: '照片', call: '通话', mail: '邮件', event: '日程', contact: '联系人', web: '浏览', interview: '访谈', text: '文本' }
 
 async function fail(r: Response): Promise<never> {
@@ -29,6 +32,7 @@ async function fail(r: Response): Promise<never> {
 }
 
 export async function raw(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  if (import.meta.env.MODE === 'demo') { const r = await (await import('./demo')).handle(method, path, body, signal); return r.ok ? r : fail(r) }
   const form = body instanceof FormData
   let r: Response
   try {

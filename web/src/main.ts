@@ -1,5 +1,5 @@
 import './style.css'
-import { chat, del, get, patch, post, raw, KIND } from './api'
+import { chat, del, get, patch, post, raw, DEMO, KIND } from './api'
 import type { Atlas, Job, Memory, Mode, Stats, System, Turn } from './api'
 import { act, clock, h, modal, num, toast } from './dom'
 import { Galaxy } from './galaxy'
@@ -18,7 +18,7 @@ catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebG
 
 const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
 const energy = (v: number) => { sky.setEnergy(v); hud.energy(v) }
-let mode: Mode = 'jarvis', aloud = localStorage.getItem('aloud') !== '0', panel = '', panelTurn = 0
+let mode: Mode = 'jarvis', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panel = '', panelTurn = 0
 let answering: AbortController | null = null, rec: Recording | null = null, pollTimer = 0, stale = false
 
 const ctx: Ctx = {
@@ -56,6 +56,10 @@ const camBox = h('div', { class: 'cam', hidden: true }, video, camState)
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
 const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm)), nav, talk, drawer, camBox, tip, dropHint]
+if (DEMO) {                                        // speech needs the local backend
+  mic.hidden = voiceBtn.hidden = true
+  shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
+}
 const hands = new Hands(video, sky, s => { if (camState.textContent !== s) camState.textContent = s })
 const oops = (e: Error) => toast(e.message, true)
 
@@ -83,7 +87,7 @@ async function boot() {
   app.replaceChildren(...shell)
   talk.hidden = false; insets()
   who.textContent = p.name
-  llm.textContent = s.llm.fallback ? '云端 API 还没填密钥，暂用本机模型' : s.llm.ok ? `${s.llm.model} · ${s.llm.local ? '本机运行' : '云端'}` : `模型 ${s.llm.model || '未设置'} 不可用，去设置`
+  llm.textContent = DEMO ? '数据只在本页，不会上传' : s.llm.fallback ? '云端 API 还没填密钥，暂用本机模型' : s.llm.ok ? `${s.llm.model} · ${s.llm.local ? '本机运行' : '云端'}` : `模型 ${s.llm.model || '未设置'} 不可用，去设置`
   llm.classList.toggle('bad', !s.llm.ok || s.llm.fallback)
   hud.set({ 模型: s.llm.model, 语音: s.speech.relay ? `云端 ${s.settings.speech_voice}` : '本机' })
   modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = `${p.name}的分身`
