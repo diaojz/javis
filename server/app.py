@@ -1,5 +1,5 @@
 """HTTP API. Listens on loopback only; refuses foreign Host/Origin so web pages cannot reach the vaults."""
-import json, os, re, shutil, tempfile, threading, traceback
+import base64, hmac, json, os, re, shutil, tempfile, threading, traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -42,11 +42,25 @@ CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'se
 
 @app.middleware("http")
 async def guard(req: Request, call):
-    host = re.sub(r":\d+$", "", req.headers.get("host", ""))
+    host = re.sub(r":\d+$", "", req.headers.get("host", "").lower())
     origin = req.headers.get("origin")
-    if host not in LOCAL or (origin and re.sub(r":\d+$", "", urlparse(origin).netloc) not in LOCAL) \
+    origin_host = re.sub(r":\d+$", "", urlparse(origin).netloc.lower()) if origin else ""
+    allowed = LOCAL | config.PUBLIC_HOSTS
+    if host not in allowed or (origin and origin_host not in allowed) \
             or req.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "只接受本机访问"}, 403)
+    if host not in LOCAL:
+        if not config.PUBLIC_PASSWORD:
+            return JSONResponse({"detail": "未配置访问密码"}, 403)
+        ok = False
+        auth = req.headers.get("authorization", "")
+        if auth[:6].lower() == "basic ":
+            try:
+                ok = hmac.compare_digest(base64.b64decode(auth[6:]).decode(), f"{config.PUBLIC_USER}:{config.PUBLIC_PASSWORD}")
+            except Exception:
+                ok = False
+        if not ok:
+            return Response("需要登录", status_code=401, headers={"WWW-Authenticate": 'Basic realm="JARVIS", charset="UTF-8"'})
     r = await call(req)
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["X-Frame-Options"] = "DENY"

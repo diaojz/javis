@@ -8,6 +8,10 @@ VAULTS = DATA / "vaults"
 MODELS = ROOT / "models"
 WEB = ROOT / "web" / "dist"
 PORT = int(os.environ.get("JARVIS_PORT", "8787"))
+# Public hosts reachable through a tunnel. Only these need a password; loopback stays open for the desktop app.
+PUBLIC_HOSTS = {h.strip().lower() for h in os.environ.get("JARVIS_PUBLIC_HOST", "").split(",") if h.strip()}
+PUBLIC_USER = os.environ.get("JARVIS_USER", "jarvis")
+PUBLIC_PASSWORD = os.environ.get("JARVIS_PASSWORD", "")
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 os.environ.setdefault("HF_HOME", str(MODELS / "hf"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
