@@ -11,6 +11,9 @@ dependencies = [
 ]
 [dependency-groups]
 dev = ["pytest"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
 [tool.uv]
 package = false
 [[tool.uv.index]]

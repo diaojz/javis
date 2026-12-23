@@ -2,6 +2,12 @@
 
 本地优先的个人记忆与数字分身智能体。支持多人物隔离、多模态资料导入、本地向量检索与重排、3D 记忆星图可视化、语音交互、手势控制，以及加密备份恢复。
 
+![记忆星图](docs/home.png)
+
+![记忆检索](docs/search.png)
+
+> 截图中的人物「林澈」及全部内容均为内置的虚构演示数据。
+
 ## 特性
 
 - **本地优先与隐私保护**：所有原始资料、向量索引、设置文件均存储在本地 `data/` 目录；HTTP 服务仅监听 `127.0.0.1`，拦截跨域请求。
@@ -39,6 +45,18 @@
 3. 下载本地向量、重排、语音识别（macOS）和手势模型到 `models/` 与 `web/public/mp/`
 4. 构建前端静态资源到 `web/dist/`
 
+默认使用国内镜像（PyPI 清华源、npmmirror、hf-mirror）。如需改用官方源，用以下命令代替 `./jarvis setup`：
+
+```bash
+export HF_ENDPOINT=https://huggingface.co      # 启动服务时也需要保留
+uv sync --python 3.12 --default-index https://pypi.org/simple
+(cd web && npm install --registry=https://registry.npmjs.org --replace-registry-host=always)
+.venv/bin/python -m server.setup_models
+(cd web && npm run build)
+```
+
+其中 `uv sync` 会改写本地 `uv.lock` 里的下载地址，提交代码时请不要带上这处改动。
+
 ### 2. 启动服务
 
 ```bash
@@ -75,6 +93,13 @@
 ./jarvis mock                        # 注入模拟销售场景数据（--clear 清除）
 ```
 
+## 开发与测试
+
+```bash
+.venv/bin/pytest            # 使用临时数据目录和假模型，不联网，不读取 data/
+cd web && npm run build     # 类型检查与打包
+```
+
 ## 目录结构
 
 ```text
@@ -96,7 +121,8 @@
 │   ├── demo.py         # 虚构演示人物
 │   └── mock.py         # 模拟场景数据
 ├── web/                # Vite + TypeScript + Three.js 前端
-└── tests/              # 测试目录
+├── docs/               # README 截图
+└── tests/              # pytest 测试
 ```
 
 ## 开源协议
