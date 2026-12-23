@@ -5,6 +5,8 @@ import type { Want } from './bonds'
 import { DEPTH, f, FLAT, GROUND, HEART, LEN, LIB, PTS, ROOM } from './glsl'
 import { clamp, hash, smooth, Spring } from './spring'
 
+/** The same memories in two shapes: a tree of light, or data around a helmet. */
+export type Form = 'tree' | 'suit'
 export type Voice = 'idle' | 'listen' | 'think' | 'speak'
 const MAXHITS = 60, TRAIL = 16, PARTS = 7, HOTS = 20
 /** Hits, and only hits, use this colour. */
@@ -24,12 +26,13 @@ export class Tree {
     uW: { value: V() }, uHue: { value: new THREE.Color() }, uHue2: { value: new THREE.Color() }, uCoral: { value: CORAL }, uDeep: { value: new THREE.Color() },
     uWave: { value: new THREE.Vector4(0, 0, 0, 99) }, uWaveA: { value: 0 }, uView: { value: new THREE.Vector2(1, 1) },
     uPulse: { value: 0 }, uTime: { value: 0 }, uDist: { value: 7 }, uFade: { value: 1 }, uFocus: { value: 0 }, uArrive: { value: 1 }, uQuery: { value: 2 },
-    uGrow: { value: 0 }, uApart: { value: 0 }, uOpen: { value: 0 }, uGlow: { value: 1 }, uPx: { value: 1 }, uScale: { value: 1 }, uSpin: { value: 0 }, uMany: { value: 1 }, uSize: { value: 1 },
+    uGrow: { value: 0 }, uApart: { value: 0 }, uOpen: { value: 0 }, uGlow: { value: 1 }, uPx: { value: 1 }, uScale: { value: 1 }, uSpin: { value: 0 }, uMany: { value: 1 }, uSize: { value: 1 }, uForm: { value: 0 },
     uPath: { value: null as THREE.DataTexture | null }, uFibre: { value: null as THREE.DataTexture | null }, uHot: { value: new Float32Array(HOTS) }, uBloom: { value: new THREE.Vector4() }, uPick: { value: -1 }, uPickA: { value: 0 },
   }
   readonly bonds = new Bonds(this.u)
   /** 0 whole, 1 opened into its functions. */
   readonly apart = new Spring(0, 5.6)
+  form: Form = 'tree'
   data: Atlas = { total: 0, clusters: [], edges: [], points: [] }
   hot = new Float32Array(0)
   /** Where each topic's spirits gather. */
@@ -61,6 +64,7 @@ export class Tree {
   private open = new Spring(0, 8); private power = new Spring(1, 7); private speed = new Spring(0.12, 3)
   private density = 1
   private lasting: THREE.Object3D[] = []
+  private wood: THREE.Object3D[] = []
 
   constructor() {
     const g = new THREE.BufferGeometry()
@@ -68,12 +72,15 @@ export class Tree {
     this.buds = this.put(new THREE.Points(g, this.material(`
 attribute float warm; varying float vW,vK; void main(){ vec4 m=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*m; vW=warm; vK=uApart;
   gl_PointSize=clamp(uScale*(11.0+3.0*warm)*smoothstep(0.1,0.9,uApart)/max(-m.z,0.1),1.0,400.0); }`,
-      `uniform vec3 uHue,uHue2; uniform float uTime; varying float vW,vK;
+      `uniform vec3 uHue,uHue2; uniform float uTime,uForm; varying float vW,vK;
 void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); if(d>1.0) discard;
+  if(uForm>0.5){ float w=fwidth(d), r=smoothstep(w*1.5,0.0,abs(d-0.62)-0.02), o=smoothstep(w*1.5,0.0,abs(d-0.80)-0.008)*step(0.4,fract(a*0.4775+uTime*0.06));
+    gl_FragColor=vec4((uHue*(r*0.9+o*0.7+smoothstep(0.62,0.0,d)*0.16)+vec3(1.0)*exp(-d*d*34.0)*(0.7+vW))*vK*(0.75+0.7*vW),1.0); return; }
   float n=5.0, pet=cos(a*n+uTime*0.25+sin(d*4.0)*0.5)*0.5+0.5, edge=0.40+0.26*pet*(0.75+0.45*vW);
   float skin=smoothstep(edge,edge-0.05,d)*(0.16+0.6*smoothstep(edge-0.22,edge,d)), core=exp(-d*d*26.0), veins=pow(abs(sin(a*n*3.0+d*6.0)),12.0)*smoothstep(edge,0.1,d)*0.35;
   vec3 c=mix(uHue,uHue2,d*1.5); gl_FragColor=vec4((c*(skin+veins+exp(-d*3.5)*0.35)+vec3(1.0)*core*(0.8+vW))*vK*(0.75+0.7*vW),1.0); }`)), 7)
-    this.lasting = [this.bonds.mesh, this.buds, this.buildHeart(), this.buildHalo(), this.buildDust()]
+    this.wood = [this.buildHeart(), this.buildHalo()]
+    this.lasting = [this.bonds.mesh, this.buds, ...this.wood, this.buildDust()]
     this.group.add(this.bonds.mesh)
   }
 
@@ -92,7 +99,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
 
   setHue(hue: number) {
     this.u.uHue.value.setHSL(hue / 360, 0.9, 0.5)
-    this.u.uHue2.value.setHSL(((hue + 104) % 360) / 360, 0.85, 0.6)
+    this.u.uHue2.value.setHSL(((hue + (this.form === 'suit' ? 22 : 104)) % 360) / 360, 0.85, 0.6)
     this.u.uDeep.value.setHSL(((hue + 28) % 360) / 360, 0.62, 0.045)
   }
 
@@ -110,11 +117,12 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     this.hot = new Float32Array(n)
     this.near = a.points.map(() => [])
     for (const [x, y] of a.edges) { this.near[x]?.push(y); this.near[y]?.push(x) }
+    const suit = this.form === 'suit'
+    this.u.uForm.value = suit ? 1 : 0; for (const o of this.wood) o.visible = !suit
     this.layout()
-    this.weave()
+    if (suit) this.wire(); else this.weave()
     if (n) this.seat(hue)
-    this.buildLand()
-    this.buildSpare()
+    if (suit) this.buildDeck(); else { this.buildLand(); this.buildSpare() }
     this.buildPosts()
     this.setDensity(this.density)
   }
@@ -127,6 +135,10 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     this.ring = K ? order.map(o => o.i) : []
     order.forEach(({ i }, k) => {
       const t = N === 1 ? 0.3 : k / (N - 1), a = (-52 - 256 * t) * Math.PI / 180, back = Math.sin(t * Math.PI), r = 1.72 + 0.42 * back + 0.34 * (k % 2)
+      if (this.form === 'suit') {                    // a wider ring, and higher behind the head, where the helmet would hide it
+        const s = N === 1 ? 0.22 : k / (N - 1), b = (-62 - 236 * s) * Math.PI / 180, far = Math.sin(s * Math.PI), q = 1.95 + 0.3 * far
+        this.sizes[i] = Math.min(0.6, this.sizes[i]); this.homes[i].set(Math.sin(b) * q, -0.35 + 1.35 * far ** 1.5 + (k % 2 ? 0.42 : 0), Math.cos(b) * q); return
+      }
       this.homes[i].set(Math.sin(a) * r, 0.02 + 0.34 * back + (k % 2 ? 0.24 : -0.12), Math.cos(a) * r)
     })
   }
@@ -175,7 +187,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
       const pts = curve(r < K ? [V(h.x, up, h.z), ...limbs(r, 0, r).reverse(), V(0, HEART + 0.42, 0), V(0.16, HEART, 0.16), V(0.06, HEART - 0.4, 0.14), V(0, G + 0.3, 0.12)] : [V(0, G + 0.3, 0.12), around(a, 0.42, G + 0.12), around(a + 0.1, 1.0, G), around(a + 0.05, 2.1, G - 0.04)], LEN)
       pts.forEach((p, i) => mid.set([p.x, p.y, p.z, 1], (r * LEN + i) * 4))
     }
-    this.u.uPath.value?.dispose(); this.u.uPath.value = data(mid, LEN, rows)
+    this.rows(mid, rows)
 
     const g = this.strips(PTS - 1, F)
     g.setAttribute('id', new THREE.InstancedBufferAttribute(Float32Array.from({ length: F }, (_, i) => i), 1))
@@ -202,6 +214,41 @@ void main(){ float nz=sqrt(max(0.0,1.0-vX*vX)); vec3 N=normalize(vSide*vX+vView*
   gl_FragColor=vec4(mix(uDeep*0.35,c,clamp(vZ,0.0,1.0)),1.0); }`, { transparent: false, depthWrite: true, blending: THREE.NoBlending, side: THREE.DoubleSide })), 0)
   }
 
+  private rows(mid: Float32Array, rows: number) {
+    const t = new THREE.DataTexture(mid, LEN, rows, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true
+    this.u.uPath.value?.dispose(); this.u.uPath.value = t
+  }
+  /** The other shape: from the middle of every topic one clean line runs to the collar under the helmet. */
+  private wire() {
+    const K = this.homes.length, arms = Math.max(1, Math.min(7, this.data.kinds?.length ?? 1)), mid = new Float32Array((K + arms) * LEN * 4), low = HEART - 0.92
+    for (let r = 0; r < K + arms; r++) {
+      const h = this.homes[r], a = r < K ? Math.atan2(h.x, h.z) : ((r - K) / arms) * Math.PI * 2, x = Math.sin(a), z = Math.cos(a)
+      const pts = r < K ? [h.clone(), V(x * 1.45, h.y * 0.55 - 0.32, z * 1.45), V(x * 0.85, low + 0.06, z * 0.85), V(x * 0.40, low, z * 0.40)] : [V(x * 0.40, low, z * 0.40), V(x * 0.36, low - 0.3, z * 0.36), V(x * 0.5, GROUND + 0.02, z * 0.5)]
+      new THREE.CatmullRomCurve3(pts, false, 'centripetal').getPoints(LEN - 1).forEach((p, i) => mid.set([p.x, p.y, p.z, 1], (r * LEN + i) * 4))
+    }
+    this.rows(mid, K + arms)
+    const g = this.strips(LEN - 2, K)
+    g.setAttribute('row', new THREE.InstancedBufferAttribute(Float32Array.from({ length: K }, (_, i) => i), 1))
+    this.put(new THREE.Mesh(g, this.material(`attribute float row; uniform float uHot[${HOTS}]; varying float vT,vS,vA,vHot; void main(){ float t=position.x*0.98; vHot=uHot[int(row)]*uFocus; vT=t; vS=position.y;
+  gl_Position=ribbon(path(row,t),path(row,t+0.02),position.y,mix(1.1,1.8,vHot)); vA=haze(gl_Position.w)*uFade*mix(1.0,0.4,uFocus*(1.0-vHot))*mix(1.0,0.4,uApart)*smoothstep(1.0-t*0.4,1.05-t*0.4,uGrow); }`,
+      'uniform vec3 uHue,uCoral; uniform float uTime; varying float vT,vS,vA,vHot; void main(){ float run=pow(fract(vT*1.2-uTime*0.16),18.0); gl_FragColor=vec4((mix(uHue,uCoral,vHot)*(0.20+0.35*vHot)+mix(uHue,vec3(1.0),0.5)*run*0.8)*vA*smoothstep(1.0,0.2,abs(vS)),1.0); }', { side: THREE.DoubleSide })), 2)
+  }
+  /** Below the helmet a deck of thin circles, a collar where the lines meet, and one circle under every topic. */
+  private buildDeck() {
+    const K = this.homes.length, g = new THREE.InstancedBufferGeometry(), at = new Float32Array((K + 2) * 4)
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.instanceCount = K + 2
+    this.homes.forEach((h, i) => at.set([h.x, h.y - this.sizes[i] * FLAT - 0.06, h.z, this.sizes[i] * 0.72], i * 4)); at.set([0, GROUND, 0, 3.4, 0, HEART - 0.92, 0, 0.44], K * 4)
+    g.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4))
+    this.put(new THREE.Mesh(g, this.material(`attribute vec4 at; uniform float uHot[${HOTS}]; varying vec2 vP; varying float vR,vA,vHot; void main(){ vP=position.xz; vR=at.w; vec3 p=at.xyz; bool topic=gl_InstanceID<${K};
+  if(topic){ p.xz*=1.0+uApart*0.30; p.y+=uApart*0.10; } p+=position*at.w; vHot=topic?uHot[min(gl_InstanceID,${HOTS - 1})]*uFocus:0.0; vec4 m=modelViewMatrix*vec4(p,1.0); vA=haze(-m.z)*uFade*smoothstep(0.5,0.95,uGrow)*mix(1.0,0.5,uFocus*(1.0-vHot)); gl_Position=projectionMatrix*m; }`,
+      `uniform vec3 uHue,uCoral; uniform float uTime,uPulse; varying vec2 vP; varying float vR,vA,vHot;
+float ln(float d,float r,float w){ float e=fwidth(d); return smoothstep(w+e*1.2,w,abs(d-r)); }
+void main(){ float d=length(vP), a=atan(vP.y,vP.x)/6.28318+0.5, g; if(d>1.0) discard;
+  if(vR>3.0) g=(ln(d,0.18,0.001)+ln(d,0.30,0.002)*step(0.25,fract(a*4.0+uTime*0.02))+ln(d,0.52,0.001)+ln(d,0.74,0.001)*0.7)*0.30+step(0.30,d)*step(d,0.335)*smoothstep(0.3,0.15,abs(fract(a*72.0)-0.5))*0.22+exp(-d*d*16.0)*(0.13+0.15*uPulse)+0.10*pow(fract(1.0-d+uTime*0.12),12.0)*(1.0-d);
+  else g=ln(d,0.94,0.006)*0.30+ln(d,0.80,0.014)*step(0.55,fract(a*3.0+uTime*0.05))*0.32+exp(-d*d*3.0)*0.045;
+  gl_FragColor=vec4(mix(uHue,uCoral,vHot)*g*vA*smoothstep(1.0,0.96,d),1.0); }`, { side: THREE.DoubleSide })), 1)
+  }
+
   /** A point on a fibre, and the nearest of a few fibres of one limb to hang something from. */
   private onFibre(i: number, s: number) { const r = this.fibres[i], k = Math.round(clamp(s) * (PTS - 1)) * 4; return V(r[k], r[k + 1], r[k + 2]) }
 
@@ -209,7 +256,8 @@ void main(){ float nz=sqrt(max(0.0,1.0-vX*vX)); vec3 N=normalize(vSide*vX+vView*
   private seat(hue: number) {
     const a = this.data, n = a.points.length, K = this.homes.length, arms = Math.max(1, Math.min(7, a.kinds?.length ?? 1))
     const tint = new Float32Array(n * 3), row = new Float32Array(n), arm = new Float32Array(n), c = new THREE.Color(), lists: number[][] = this.homes.map(() => [])
-    this.fibreOf.forEach((k, i) => lists[k].push(i))
+    const suit = this.form === 'suit'
+    if (!suit) this.fibreOf.forEach((k, i) => lists[k].push(i))
     this.p4 = new Float32Array(n * 4); this.isle = new Float32Array(n * 3); this.limb = new Float32Array(n * 3); this.seeds = Float32Array.from({ length: n }, (_, i) => hash(i + 0.5))
     const spread = a.clusters.map((k, i) => {
       const d = a.points.filter(p => p[5] === i).map(p => Math.hypot(p[1] - k.center[0], p[2] - k.center[1], p[3] - k.center[2], p[4] - (k.center[3] ?? 0))).sort((x, y) => x - y)
@@ -226,9 +274,9 @@ void main(){ float nz=sqrt(max(0.0,1.0-vX*vX)); vec3 N=normalize(vSide*vX+vView*
     a.points.forEach((p, i) => {
       const k = Math.min(K - 1, Math.max(0, p[5])), home = this.homes[k], x = home.x + this.p4[i * 4], z = home.z + this.p4[i * 4 + 2], list = lists[k]
       let best = V(), near = 1e9
-      for (let t = 0; t < 7; t++) { const l = this.onFibre(list[Math.floor(hash(i * 3.7 + t) * list.length)], 0.80 + 0.2 * hash(i * 5.1 + t)), d = (l.x - x) ** 2 + (l.z - z) ** 2; if (d < near) { near = d; best = l } }
+      if (suit) best.copy(home); else for (let t = 0; t < 7; t++) { const l = this.onFibre(list[Math.floor(hash(i * 3.7 + t) * list.length)], 0.80 + 0.2 * hash(i * 5.1 + t)), d = (l.x - x) ** 2 + (l.z - z) ** 2; if (d < near) { near = d; best = l } }
       this.limb.set([best.x, best.y, best.z], i * 3)
-      c.setHSL(((hue - 14 + 128 * (K > 1 ? k / (K - 1) : 0.5) + (hash(i) - 0.5) * 16 + 720) % 360) / 360, 0.92, 0.58)
+      c.setHSL(((hue - 14 + (suit ? 28 : 128) * (K > 1 ? k / (K - 1) : 0.5) + (hash(i) - 0.5) * 16 + 720) % 360) / 360, 0.92, 0.58)
       tint.set([c.r, c.g, c.b], i * 3); row[i] = k; arm[i] = K + Math.min(arms - 1, Number(p[7] ?? 0))
     })
     this.buildStrands(tint)
@@ -296,10 +344,13 @@ attribute vec4 p4; attribute vec3 isle,tint; attribute float hot,seed; uniform f
 void main(){ vec3 p=star(p4,isle); vec4 m=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*m;
   float me=float(gl_VertexID==int(uPick))*uPickA, h=hot*uArrive*uFocus, dim=uFocus*(1.0-hot*uArrive), z=max(-m.z,0.1), wv=wave(p); vBlur=smoothstep(1.3,3.6,abs(z-uDist));
   float px=uScale*uSize*(2.5+0.9*seed)*mix(1.0,1.75,h)*mix(1.0,0.72,dim)*(1.0+0.35*wv+uPulse*0.22*sin(uTime*3.0+seed*6.3))*(1.0+0.35*vBlur)*(1.0+0.7*me)/z;
+  if(uForm>0.5) px*=mix(1.0,0.55,h);                                 // close together around the helmet: smaller, so they stay apart
   float born=smoothstep(0.90,1.0,uGrow-seed*0.05); gl_PointSize=clamp(px*born, 2.0, 170.0); vFine=smoothstep(13.0,30.0,px)*(1.0-0.75*vBlur);
-  vC=mix(tint,mix(uCoral,vec3(1.0),0.15),h); vA=mix(1.0,0.16,dim)*mix(1.0,1.35,h)*(1.0+1.3*wv)*haze(z)*uFade*born*mix(1.0,0.5,uApart)*(1.0-0.45*uPickA*(1.0-me))*(0.85+0.15*sin(uTime*(0.7+seed)+seed*40.0))*mix(pow(uMany,0.72),1.0,max(me,h*smoothstep(0.0,0.3,uMany))); vSeed=seed; vHot=h; }`,
-      `uniform float uTime; varying vec3 vC; varying float vA,vSeed,vFine,vBlur,vHot;
+  vC=mix(tint,mix(uCoral,vec3(1.0),0.15),h); vA=mix(1.0,0.16,dim)*mix(1.0,1.35,h)*(1.0+1.3*wv)*haze(z)*uFade*born*mix(1.0,0.5,uApart)*(1.0-0.45*uPickA*(1.0-me))*(0.85+0.15*sin(uTime*(0.7+seed)+seed*40.0))*mix(pow(uMany,0.72),1.0,max(me,h*smoothstep(0.0,0.3,uMany))); if(uForm>0.5) vA*=mix(1.0,0.36,h); vSeed=seed; vHot=h; }`,
+      `uniform float uTime,uForm; varying vec3 vC; varying float vA,vSeed,vFine,vBlur,vHot;
 void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p); if(d>1.0) discard;
+  if(uForm>0.5){ float e=fwidth(d)*1.3, q=fract(atan(p.y,p.x)/6.28318*2.0+vSeed*7.0+uTime*(0.03+0.05*vSeed)), ring=smoothstep(e,0.0,abs(d-0.46)-0.012)*step(0.22,q)*vFine;
+    gl_FragColor=vec4((vC*(exp(-d*d*16.0)*0.55+ring*0.75+pow(1.0-d,3.0)*0.10)+mix(vC,vec3(1.0),0.65)*exp(-d*d*mix(120.0,40.0,vBlur))*1.2)*vA,1.0); return; }
   float r=vSeed*6.28+uTime*(0.08+0.1*vSeed), a=atan(p.y,p.x)+r, beat=0.5+0.5*sin(uTime*(1.1+0.7*vSeed)+vSeed*30.0);
   float core=exp(-d*d*mix(70.0,26.0,vBlur)), body=exp(-d*d*14.0)*0.42, glow=pow(1.0-d,3.0)*0.11;
   float hair=pow(abs(cos(a*4.5+sin(d*(5.0+2.0*beat)-uTime*1.3+vSeed*20.0)*0.42)),26.0)*smoothstep(0.10,0.24,d)*smoothstep(0.62+0.32*beat,0.30,d);
@@ -442,6 +493,7 @@ void main(){ vP=vec2(position.x*2.0,position.y); vec4 base=instanceMatrix*vec4(0
     for (let i = 0; i < PARTS; i++) {
       const t = (i / (PARTS - 1) - 0.5) * 2, w = this.warm[i].step(dt), ang = t * 1.1 * k, r = 1.75 * k, q = this.budAt[i]
       q.set(Math.sin(ang) * r * 1.12, (0.86 * Math.cos(t * 1.55) - 0.22) * k + (calm ? 0 : 0.018 * Math.sin(time * 0.9 + i)), 0.55 * k + 0.45 * Math.cos(ang) * k + 0.12 * w)
+      if (this.form === 'suit') { const s = t * 1.72; q.set(Math.sin(s) * 1.62 * k, (1.52 * Math.cos(s) + 0.02) * k + (calm ? 0 : 0.012 * Math.sin(time * 0.9 + i)), 0.5 * k + 0.1 * w) }
       q.applyEuler(new THREE.Euler(this.spin.pitch, this.spin.yaw, 0, 'YXZ')); q.y += HEART
       pos.setXYZ(i, q.x, q.y, q.z); warm.setX(i, w)
       if (this.apart.to > 0.5 || a > 0.35) wants.push({ key: 'bud' + i, a: ORIGIN, b: q, thick: 1.3 + w })
@@ -500,7 +552,7 @@ void main(){ vP=vec2(position.x*2.0,position.y); vec4 base=instanceMatrix*vec4(0
     return out.set(q[i * 3] * e + x * s, q[i * 3 + 1] + k * 0.1 + y * s * FLAT, q[i * 3 + 2] * e + z * s)
   }
 
-  /** Screen position of every memory: x, y in pixels, then 1 when it is in front of the camera. at() for all of them at once. */
+  /** Screen position of every memory: x, y in pixels, then how far in front of the camera it is, 0 when behind it. at() for all of them at once. */
   project(m: THREE.Matrix4, w: number, h: number, out: Float32Array) {
     const p = this.p4, q = this.isle, e = m.elements, a = this.u.uW.value, cx = Math.cos(a.x), sx = Math.sin(a.x), cy = Math.cos(a.y), sy = Math.sin(a.y), cz = Math.cos(a.z), sz = Math.sin(a.z), k = this.u.uApart.value, far = 1 + k * 0.3, c = this.u.uBloom.value
     for (let i = 0, n = this.seeds.length; i < n; i++) {
@@ -512,7 +564,7 @@ void main(){ vP=vec2(position.x*2.0,position.y); vec4 base=instanceMatrix*vec4(0
         if (l < ROOM * ROOM) { const r = (1 + c.w) / (1 + c.w * Math.sqrt(l) / ROOM); x = c.x + ox * r; y = c.y + oy * r; z = c.z + oz * r }
       }
       const v = e[3] * x + e[7] * y + e[11] * z + e[15]
-      out[j] = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / v + 1) / 2 * w; out[j + 1] = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / v) / 2 * h; out[j + 2] = v > 0.1 ? 1 : 0
+      out[j] = ((e[0] * x + e[4] * y + e[8] * z + e[12]) / v + 1) / 2 * w; out[j + 1] = (1 - (e[1] * x + e[5] * y + e[9] * z + e[13]) / v) / 2 * h; out[j + 2] = v > 0.1 ? v : 0
     }
   }
 

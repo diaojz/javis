@@ -12,6 +12,8 @@ import type { Did } from './pointer'
 import { Hud } from './hud'
 import { PANELS, restoreDialog } from './panels'
 import { Stage } from './stage'
+import { Mask } from './mask'
+import type { Form } from './tree'
 import type { Ctx } from './panels'
 import { record, Speaker } from './voice'
 import type { Recording } from './voice'
@@ -76,6 +78,19 @@ const facts = h('p', { class: 'facts' })
 const llm = h('button', { class: 'llm', type: 'button', onclick: () => show('settings') })
 const mac = /Mac|iP/.test(navigator.platform)
 const findBtn = h('button', { type: 'button', class: 'find', title: `AI 搜索（/ 或 ${mac ? '⌘' : 'Ctrl '}K）`, 'aria-keyshortcuts': '/ Control+K Meta+K', onclick: find }, 'AI 搜索', h('kbd', {}, '/'))
+const mask = new Mask(sky)
+/** One click between the two looks of the same memories. */
+const forms = h('div', { class: 'modes forms', role: 'group', 'aria-label': '外观' }, ([['tree', '记忆树'], ['suit', '战甲']] as [Form, string][]).map(([f, name]) =>
+  h('button', { type: 'button', 'data-f': f, onclick: () => void wear(f).catch(oops) }, name)))
+const faceBtn = h('button', { type: 'button', class: 'ghost face', 'aria-haspopup': 'dialog', onclick: () => mask.dialog(ctx.pid) }, '换脸')
+async function wear(f: Form) {
+  const draw = (f: Form) => {
+    forms.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f))); faceBtn.hidden = f !== 'suit'
+    document.getElementById('sky')!.setAttribute('aria-label', f === 'suit' ? '战甲与记忆' : '记忆树')
+  }
+  draw(f)
+  try { await sky.setForm(f); localStorage.setItem('form', f) } catch (e) { draw('tree'); throw e }
+}
 const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
 const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
 const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
@@ -124,7 +139,7 @@ const camBox = h('div', { class: 'cam', hidden: true }, steps, video, camState, 
   h('button', { type: 'button', class: 'ghost', onclick: () => machine.send({ t: 'overview' }) }, '回到总览'), tuneBtn))
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
-const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn), nav, talk, drawer, camBox, tip, dropHint]
+const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn), nav, talk, drawer, camBox, tip, dropHint]
 if (DEMO) {                                        // speech needs the local backend
   mic.hidden = voiceBtn.hidden = true
   shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
@@ -166,8 +181,8 @@ speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + 
 
 function insets() {
   const wide = innerWidth > 900, w = innerWidth > 1180 ? 384 : 330
-  const left = wide ? (drawer.hidden ? 130 : w + 140) : 0, right = wide && !talk.hidden ? w + 40 : 0, bottom = wide || talk.hidden ? 0 : innerHeight * 0.5
-  sky.setInset(left, right, bottom)
+  const left = wide ? (drawer.hidden ? 130 : w + 140) : 0, right = wide && !talk.hidden ? w + 40 : 0, bottom = wide || talk.hidden ? 0 : innerHeight * 0.5, top = wide ? 0 : DEMO ? 192 : 160   // the header and the menu
+  sky.setInset(left, right, bottom, top)
 }
 addEventListener('resize', insets)
 
@@ -187,6 +202,7 @@ async function boot() {
   llm.classList.toggle('bad', !s.llm.ok || s.llm.fallback)
   hud.set({ 模型: s.llm.model, 语音: s.speech.relay ? `云端 ${s.settings.speech_voice}` : '本机' })
   modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = `${p.name}的分身`
+  mask.wear(p.id)
   await refresh()
   await history()
   await poll()
@@ -283,8 +299,9 @@ function closeDrawer() {
 
 function help() {
   modal('操作方式', h('div', { class: 'help' },
-    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心展开或收起功能，点精灵选中它、再点一次打开，点主题名走近它。'),
+    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心（战甲版点头盔）展开或收起功能，点精灵选中它、再点一次打开，点主题名走近它。'),
     h('p', {}, '键盘：/ 或 ⌘K / Ctrl+K 打开 AI 搜索，方向键转动，+ / − 缩放，E 展开或收起树心，, / . 切换主题，H 回到总览，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
+    h('p', {}, '外观：顶部「记忆树 / 战甲」随时切换，记忆和功能都一样。战甲版的「换脸」可以上传一张照片，把脸放进面甲里，照片不离开这台电脑。'),
     h('p', {}, '手势：移动手来瞄准，拇指和食指捏一下是点击，捏住移动是拖动（空间里旋转，列表里滚动），双手捏住拉开或合拢是缩放。关闭卡片：捏一下卡片外面或「关闭」。')))
 }
 
@@ -455,6 +472,7 @@ addEventListener('drop', e => {
   void upload(files)
 })
 
+if (localStorage.getItem('form') === 'suit') void wear('suit').catch(oops); else void wear('tree')
 boot().catch(e => {
   app.replaceChildren(h('main', { class: 'welcome' }, h('h1', {}, 'JARVIS 没有启动成功'), h('p', {}, e.message), h('button', { type: 'button', onclick: () => location.reload() }, '重试')))
 })

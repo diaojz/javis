@@ -3,6 +3,7 @@ import shutil, sys, urllib.request
 from . import config, embed
 
 HAND = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+FACE = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 
 
 def main():
@@ -12,9 +13,11 @@ def main():
         from huggingface_hub import snapshot_download
         print("· 语音识别 whisper-large-v3-turbo（约 1.6 GB）…", flush=True); snapshot_download(config.load()["whisper"])
     mp = config.ROOT / "web/public/mp"; mp.mkdir(parents=True, exist_ok=True)
-    if not (mp / "hand_landmarker.task").exists():
-        print("· 手势模型…", flush=True)
-        tmp = mp / "hand.tmp"; urllib.request.urlretrieve(HAND, tmp); tmp.rename(mp / "hand_landmarker.task")
+    for name, url in (("手势", HAND), ("人脸", FACE)):
+        file = mp / url.rsplit("/", 1)[1]
+        if not file.exists():
+            print(f"· {name}模型…", flush=True)
+            tmp = file.with_suffix(".tmp"); urllib.request.urlretrieve(url, tmp); tmp.rename(file)
     wasm = config.ROOT / "web/node_modules/@mediapipe/tasks-vision/wasm"
     for f in [*wasm.glob("vision_wasm_internal.*"), *wasm.glob("vision_wasm_module_internal.*")]:   # page thread, worker
         shutil.copy(f, mp / f.name)

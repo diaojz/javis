@@ -11,7 +11,9 @@ import { LEVELS, Pace } from './pace'
 import type { Quality } from './pace'
 import { clamp, Spring } from './spring'
 import { ORIGIN, Tree } from './tree'
-import type { Voice } from './tree'
+import type { Form, Voice } from './tree'
+import type { Face, Look } from './face'
+import type { Suit } from './suit'
 
 export interface Part { key: string; name: string }
 interface Label { el: HTMLElement; w: number; on: boolean; since: number }
@@ -112,8 +114,54 @@ export class Stage {
     this.pace.poke(5000)
     this.onlit(false)
   }
+  /** The same memories around a helmet instead of in a tree, and back. What is lit stays lit. */
+  async setForm(f: Form) {
+    this.want = f
+    if (f === 'suit' && !this.suit) {
+      const { Suit } = await import('./suit'), s = this.suit ?? new Suit(this.tree, this.gl)
+      this.suit = s
+      try { await s.ready } catch { this.suit = null; this.want = 'tree'; throw new Error('战甲模型加载失败，刷新页面再试') }
+      s.setVoice(this.voice); s.setFace(...this.mask); s.up = this.visorUp
+    }
+    if (this.want !== f || this.tree.form === f) return           // changed again while loading
+    const t = this.tree, u = t.u, lit = u.uFocus.value > 0.5 || this.tween.some(x => x.u === u.uFocus && x.to === 1) ? t.data.points.filter((_, i) => t.hot[i]).map(p => p[0]) : []
+    t.form = f; this.scene.remove(this.suit!.group)
+    if (f === 'suit') { this.scene.add(this.suit!.group); this.suit!.assemble(this.yaw) }
+    if (this.begun) {
+      t.load(t.data, this.hue); this.close = []; this.screenAt = -1e9
+      this.stop(u.uFocus, 0)
+      if (lit.length) { t.mark(lit); this.stop(u.uFocus, 1) }
+      this.stop(u.uFade, 0); this.ease(u.uFade, 1, 1.2)
+      if (this.topic >= 0) this.visit(this.topic)
+    }
+    this.pace.poke(5000)
+  }
+  private suit: Suit | null = null
+  private want: Form = 'tree'
+  private mask: [Face | null, Look] = [null, 'holo']
+  private visorUp = false
+  setFace(f: Face | null, look: Look) { this.mask = [f, look]; this.suit?.setFace(f, look); this.pace.poke(2000) }
+  setVisor(up: boolean) { this.visorUp = up; if (this.suit) this.suit.up = up; this.pace.poke(2500) }
+  /** Is this place on the screen covered by the helmet? `depth`: how far away it is. */
+  private covered(x: number, y: number, depth = Infinity) {
+    if (this.tree.form !== 'suit') return false
+    const c = this.mid.copy(ORIGIN), d = c.distanceTo(this.cam.position), s = innerHeight / (2 * Math.tan(this.cam.fov * Math.PI / 360) * d)
+    this.project(c)
+    return depth > d && ((x - c.x) / (0.58 * s)) ** 2 + ((y - c.y) / (0.86 * s)) ** 2 < 1
+  }
+  /** Move words that belong to something behind the helmet sideways until none of them lie on it. */
+  private beside(x: number, y: number, w: number, depth: number) {
+    if (this.tree.form !== 'suit') return x
+    const c = this.mid.copy(ORIGIN), d = c.distanceTo(this.cam.position), s = innerHeight / (2 * Math.tan(this.cam.fov * Math.PI / 360) * d)
+    if (depth <= d) return x
+    this.project(c)
+    const room = 0.58 * s * Math.sqrt(Math.max(0, 1 - ((y - c.y) / (0.86 * s)) ** 2))
+    return room && Math.abs(x - c.x) < room + w / 2 + 8 ? c.x + Math.sign(x - c.x || 1) * (room + w / 2 + 8) : x
+  }
+  private mid = new THREE.Vector3()
   months(m: [string, number][]) { this.tree.months(m) }
-  private setHue(h: number) { this.tree.setHue(h) }
+  private hue = 190
+  private setHue(h: number) { this.hue = h; this.tree.setHue(h) }
   setQuality(q: Quality) { localStorage.setItem('quality', q); this.pace.set(q); this.pace.poke() }
 
   /** Light up some memories and dim the rest; null returns to the full view. With `flow`, light first travels up the
@@ -134,8 +182,8 @@ export class Stage {
   }
   cluster(c: number) { return this.tree.data.points.filter(p => p[5] === c).map(p => p[0]) }
   between(a: number, b: number) { return this.tree.data.points.filter(p => p[6] != null && p[6] >= a && p[6] < b).map(p => p[0]) }
-  setEnergy(v: number) { this.energy = v; this.tree.setLevel(v); if (v > 0.02) this.pace.poke(1500) }
-  setVoice(v: Voice) { this.tree.setVoice(v); this.pace.poke(v === 'idle' ? 1500 : 60000) }
+  setEnergy(v: number) { this.energy = v; this.tree.setLevel(v); this.suit?.setLevel(v); if (v > 0.02) this.pace.poke(1500) }
+  setVoice(v: Voice) { this.voice = v; this.tree.setVoice(v); this.suit?.setVoice(v); this.pace.poke(v === 'idle' ? 1500 : 60000) }
   /** A ring of light spreads from here through the whole tree. */
   wave(at: THREE.Vector3, power = 1) {
     if (this.calm) return
@@ -144,6 +192,7 @@ export class Stage {
     this.tween = this.tween.filter(t => t.d !== 2.6); this.tween.push({ u: k, from: 0, to: 1, t: 0, d: 2.6, ease: q => q })
     this.pace.poke(3000)
   }
+  private voice: Voice = 'idle'
   private pulse: { k: { value: number }; power: number } | null = null
 
   // ---------------------------------------------------------------- motion
@@ -196,7 +245,10 @@ export class Stage {
   /** Screen positions of all memories, worked out at most once per moment no matter how many ask. */
   private look(age: number) {
     const now = performance.now()
-    if (now - this.screenAt > age) { this.screenAt = now; this.tree.project(this.vp.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse), innerWidth, innerHeight, this.screen) }
+    if (now - this.screenAt > age) { this.screenAt = now; this.tree.project(this.vp.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse), innerWidth, innerHeight, this.screen)
+      // Nobody can point at what is behind the helmet.
+      if (this.tree.form === 'suit') for (let i = 0, s = this.screen; i < s.length; i += 3) if (s[i + 2] > 0 && this.covered(s[i], s[i + 1], s[i + 2])) s[i + 2] = 0
+    }
     return this.screen
   }
   private vp = new THREE.Matrix4()
@@ -219,6 +271,7 @@ export class Stage {
       if (d < best) { best = d; at = i }
     }
     if (at >= 0) return { kind: 'memory', id: ps[at][0] }
+    if (this.tree.form === 'suit') return this.covered(x, y) ? { kind: 'heart' } : null
     this.project(v.copy(ORIGIN))
     return Math.hypot(v.x - x, v.y - y) < Math.max(24, innerHeight * 0.62 / this.tree.u.uDist.value * 0.62) ? { kind: 'heart' } : null
   }
@@ -312,6 +365,8 @@ export class Stage {
     this.reach(now)
     this.tree.update(dt, this.calm ? 12 : this.time, this.calm, this.wants)
 
+    if (this.tree.form === 'suit') this.suit!.update(dt, this.calm, { x: this.lean.x.to, y: this.lean.y.to }, yaw, this.cam)
+
     const spot = (this.ring.material as THREE.ShaderMaterial).uniforms.uA, i = this.hover?.kind === 'memory' ? this.tree.where(this.hover.id) : undefined
     if (i !== undefined) this.tree.at(i, this.ring.position)
     spot.value += ((i !== undefined ? 1 : 0) - spot.value) * Math.min(1, dt * 16)
@@ -394,8 +449,8 @@ export class Stage {
       const l = this.isles[i], h = this.tree.homes[i]
       if (!l || !h) continue
       this.project(v.set(h.x, Math.max(GROUND + 0.1, h.y - this.tree.sizes[i] * 0.66 - 0.16), h.z))
-      const x = v.x, y = v.y, z = v.z
-      settle(l, z < 1 && open < 0.4 && this.told && inside(l, x, y) && free(l, x, y), x, y)
+      const y = v.y, z = v.z, depth = Math.hypot(h.x - this.cam.position.x, h.y - this.cam.position.y, h.z - this.cam.position.z), hidden = this.covered(v.x, y, depth), x = this.beside(v.x, y, l.w, depth)
+      settle(l, z < 1 && !hidden && open < 0.4 && this.told && inside(l, x, y) && free(l, x, y), x, y)
     }
   }
 }

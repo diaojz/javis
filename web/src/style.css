@@ -104,6 +104,10 @@ code { font: 12px ui-monospace, monospace; overflow-wrap: anywhere; user-select:
 .llm.bad { color: var(--bad); }
 .find { display: flex; align-items: center; gap: 28px; padding: 8px 10px 8px 14px; background: var(--panel); color: var(--dim); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; white-space: nowrap; }
 .find:hover { background: var(--panel); color: var(--text); border-color: var(--accent); }
+.top .face { padding: 7px 12px; font-size: 14px; background: var(--panel); white-space: nowrap; }
+.forms { flex: none; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.forms button { padding: 4px 12px; font-size: 14px; white-space: nowrap; }
+.pair { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .find kbd { font: inherit; font-size: 12px; line-height: 1; padding: 4px 7px; border: 1px solid var(--line); border-radius: 4px; }
 mark { background: none; color: var(--gold); font-weight: 600; }
 nav { position: fixed; left: 26px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; z-index: 3; scrollbar-width: none; }
@@ -272,14 +276,16 @@ dialog.holo::before { content: ''; position: absolute; left: 0; right: 0; top: 0
   .top { padding: 12px 20px 0; right: 0; }
   .find { padding: 8px 12px; }
   .find kbd { display: none; }
+  .top { flex-wrap: wrap; gap: 8px; }
+  .top > div:first-child { flex: 1 1 100%; }
   .top .llm { display: none; }
   .facts { font-size: 12px; max-width: 230px; }
-  nav { flex-direction: row; left: 12px; right: 12px; top: 86px; transform: none; overflow-x: auto; background: hsl(var(--hue) 28% 5% / .72); border-radius: 8px; }
+  nav { flex-direction: row; left: 12px; right: 12px; top: 116px; transform: none; overflow-x: auto; background: hsl(var(--hue) 28% 5% / .72); border-radius: 8px; }
   nav button { padding: 6px 12px; border-left: 0; border-bottom: 2px solid transparent; }
   .talk { left: 14px; right: 14px; bottom: max(16px, env(safe-area-inset-bottom)); top: 46%; width: auto; transform: none; }
-  .drawer { left: 14px; right: 14px; bottom: 16px; top: 144px; width: auto; transform: none; background: hsl(var(--hue) 22% 8%); }
+  .drawer { left: 14px; right: 14px; bottom: 16px; top: 172px; width: auto; transform: none; background: hsl(var(--hue) 22% 8%); }
   #hud dl { display: none; }
-  .demo-note { bottom: auto; top: 134px; left: 12px; transform: none; }
+  .demo-note { bottom: auto; top: 164px; left: 12px; transform: none; }
   .cam { left: auto; right: 14px; bottom: 52%; transform: none; width: 120px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }

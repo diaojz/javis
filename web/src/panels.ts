@@ -1,3 +1,4 @@
+import { forget } from './face'
 import type { Quality } from './pace'
 import { del, events, get, patch, post, raw, KIND } from './api'
 import type { Claim, Distill, Doc, Interview, Job, Memory, Persona, Person, Portrait, Settings, Stats, System } from './api'
@@ -403,7 +404,7 @@ const settings: Panel = async (c, box, alive) => {
     const t = h('input', { autocomplete: 'off' })
     const m = modal(`删除「${p.name}」`, h('p', {}, `会永久删除 ${num(c.stats.chunks)} 段记忆、全部对话和画像。没有备份就找不回来。`), field(`输入「${p.name}」确认`, t),
       h('div', { class: 'row end' }, h('button', { class: 'danger', onclick: act(async () => {
-        await del(`/p/${c.pid}?confirm=${encodeURIComponent(t.value)}`); m.close(); await c.reboot(); toast('已删除')
+        await del(`/p/${c.pid}?confirm=${encodeURIComponent(t.value)}`); forget(c.pid); m.close(); await c.reboot(); toast('已删除')
       }) }, '永久删除')))
   }
   const vs = await get<string[]>('/voices').catch(() => [] as string[])

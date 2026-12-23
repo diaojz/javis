@@ -4,10 +4,11 @@ const f = (n: number) => n.toFixed(3)
 
 export const LIB = /* glsl */`
 uniform vec3 uW,uHue,uHue2,uCoral; uniform vec4 uWave,uBloom; uniform vec2 uView;
-uniform float uPulse,uTime,uDist,uFade,uFocus,uArrive,uQuery,uGrow,uApart,uOpen,uGlow,uPx,uScale,uWaveA;
+uniform float uPulse,uTime,uDist,uFade,uFocus,uArrive,uQuery,uGrow,uApart,uOpen,uGlow,uPx,uScale,uWaveA,uForm;
 uniform highp sampler2D uPath;
 /** The whole tree breathes: the hollow around the heart opens, the crown lifts apart, wind moves the top. */
 vec3 bend(vec3 p){
+  if(uForm>0.5) return p;                                             // nothing grows around the helmet
   float h=p.y-${f(HEART)}, r=length(p.xz), g=exp(-h*h*11.0)*smoothstep(0.75,0.25,r);
   vec2 eye=normalize(cameraPosition.xz+vec2(1e-4)); float front=dot(p.xz,eye), side=p.x*eye.y-p.z*eye.x;
   p.xz*=1.0+uOpen*0.45*g;                                             // the hollow, and the curtain that parts towards the viewer
@@ -30,6 +31,7 @@ vec3 star(vec4 p, vec3 isle){
 }
 /** A hanging strand: leaves the branch sideways, then gives in to gravity. */
 vec3 hang(vec3 a, vec3 b, float t, float seed){
+  if(uForm>0.5) return mix(a,b,t);
   vec3 c1=vec3(mix(a.xz,b.xz,0.7),mix(a.y,b.y,0.02)+0.06).xzy, c2=vec3(b.x,mix(b.y,a.y,0.52),b.z); float u=1.0-t;
   vec3 p=u*u*u*a+3.0*u*u*t*c1+3.0*u*t*t*c2+t*t*t*b;
   float w=sin(3.1416*t)*0.032; p.x+=w*sin(uTime*0.62+seed*6.3+t*2.6); p.z+=w*cos(uTime*0.51+seed*9.1+t*2.1);
