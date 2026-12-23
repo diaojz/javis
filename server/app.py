@@ -1,5 +1,5 @@
 """HTTP API. Listens on loopback only; refuses foreign Host/Origin so web pages cannot reach the vaults."""
-import base64, hmac, json, os, re, shutil, tempfile, threading, traceback
+import asyncio, base64, hmac, json, os, re, shutil, tempfile, threading, traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
-from . import atlas, brain, config, demo, embed, ingest, media, mock, pack, store
+from . import atlas, brain, config, demo, embed, ingest, media, mock, pack, store, tts
 
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 
@@ -18,6 +18,9 @@ def warm():
     try:
         embed.query("预热")
         embed.rerank("预热", ["预热"])
+        s = config.load()
+        if s["speaker"] and not config.relay_speech(s):
+            tts.warm()
         m = config.llm()
         if m["provider"] == "ollama":
             httpx.post(m["url"] + "/api/generate", timeout=180,
@@ -118,7 +121,7 @@ def system():
     if ps and s["active"] not in [p["id"] for p in ps]:
         s = config.save({"active": ps[0]["id"]})
     return {"personas": ps, "active": s["active"] if ps else "",
-            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "voices": media.RELAY_VOICES}, "settings": public(s)}
+            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "voices": media.RELAY_VOICES, "people": tts.PEOPLE if tts.ready() else {}}, "settings": public(s)}
 
 
 class Settings(BaseModel):
@@ -132,6 +135,7 @@ class Settings(BaseModel):
     speech_url: str | None = Field(None, pattern="^(https?://|$)")
     speech_key: str | None = None
     speech_voice: str | None = Field(None, pattern="^[A-Za-z0-9_-]{1,64}$")
+    speaker: str | None = Field(None, pattern="^(%s|)$" % "|".join(tts.PEOPLE))
     voice: str | None = None
     speech_rate: int | None = Field(None, ge=80, le=400)
     caption_media: bool | None = None
@@ -178,8 +182,17 @@ class Say(BaseModel):
 
 
 @app.post("/api/tts")
-def tts(b: Say):
-    audio, mime = media.say(b.text)
+async def read_aloud(b: Say, req: Request):
+    """Sentences wait in line for the one voice. Those of an answer that was interrupted leave the line."""
+    gone = threading.Event()
+    job = asyncio.create_task(asyncio.to_thread(media.say, b.text, gone))
+    # The body is read, so the next message is the goodbye. is_disconnected() never sees it behind the middleware above.
+    left = asyncio.create_task(req.receive())
+    await asyncio.wait({job, left}, return_when=asyncio.FIRST_COMPLETED)
+    if not job.done():
+        gone.set()
+    left.cancel()
+    audio, mime = await job
     return Response(audio, media_type=mime)
 
 

@@ -21,6 +21,7 @@
 - **本地混合检索**：`fastembed`（`bge-small-zh`）+ `usearch` 向量索引 + `jieba` 分词 + `bge-reranker-base` 重排。
 - **AI 搜索**：模型结合本地记忆与联网结果作答，逐条标注来源，可存回记忆。联网步骤只收到搜索词，不收到记忆原文；需要模型服务支持 Responses API 的 `web_search`。
 - **3D 记忆树与交互**：基于 Three.js 的发光神经树，每段记忆是垂丝末端的一个精灵；支持 MediaPipe 摄像头手势操作（移动手瞄准，捏一下点击，捏住拖动，双手捏合缩放），按钮、面板和卡片都能用手操作；支持本地/云端语音问答。
+- **真人声朗读**：Apple Silicon 上用 Qwen3-TTS 在本机合成（`mlx-audio`），要朗读的文字不离开电脑；5 种声音在设置里切换，也可改用系统声音或云端语音。
 - **灵活的模型接入**：支持任意 OpenAI 兼容 API，或完全离线的本机 Ollama。
 - **加密备份**：一键导出/恢复 AES-GCM 加密的 `.jarvis` 人物备份包。
 
@@ -43,7 +44,7 @@
 该命令会自动执行：
 1. `uv sync --python 3.12` 安装后端依赖
 2. `cd web && npm install` 安装前端依赖
-3. 下载本地向量、重排、语音识别（macOS）和手势模型到 `models/` 与 `web/public/mp/`
+3. 下载本地向量、重排、语音识别（macOS）、真人声朗读（Apple Silicon，约 3 GB）和手势模型到 `models/` 与 `web/public/mp/`
 4. 构建前端静态资源到 `web/dist/`
 
 默认使用国内镜像（PyPI 清华源、npmmirror、hf-mirror）。如需改用官方源，用以下命令代替 `./jarvis setup`：
@@ -116,6 +117,7 @@ uv sync --python 3.12 --default-index https://pypi.org/simple
 │   ├── ingest.py       # 异步导入队列与本机数据源接入
 │   ├── parsers.py      # 多格式文档与聊天记录解析
 │   ├── media.py        # 语音识别、朗读与图像/视频理解
+│   ├── tts.py          # 本机真人声合成（Qwen3-TTS）
 │   ├── atlas.py        # 记忆图谱聚合
 │   ├── pack.py         # .jarvis 加密导出与恢复
 │   ├── config.py       # 路径与默认配置

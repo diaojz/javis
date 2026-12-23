@@ -27,6 +27,7 @@ DEFAULTS = {
     "speech_url": "",
     "speech_key": "",
     "speech_voice": "alloy",
+    "speaker": "uncle_fu",                      # the human voice of tts.py; "" reads with the macOS voice below
     "voice": "Reed (中文（中国大陆）)",
     "speech_rate": 210,
     "whisper": "mlx-community/whisper-large-v3-turbo",

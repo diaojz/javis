@@ -6,6 +6,7 @@ dependencies = [
   "fastapi", "uvicorn[standard]", "python-multipart", "httpx",
   "fastembed", "usearch", "numpy", "scikit-learn", "jieba",
   "mlx-whisper; sys_platform == 'darwin'", "ocrmac; sys_platform == 'darwin'",
+  "mlx-audio; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "pypdf", "python-docx", "beautifulsoup4", "charset-normalizer", "pillow", "pillow-heif",
   "cryptography", "openpyxl",
 ]

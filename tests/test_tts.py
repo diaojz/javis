@@ -1,0 +1,62 @@
+"""真人声朗读：选哪个声音、出错时退回哪里、没人听了就不再合成。模型本身用替身。"""
+import asyncio, threading
+from concurrent.futures import Future
+import pytest
+from server import app as api, config, media, tts
+
+
+def done(value=None, error=None):
+    f = Future()
+    f.set_exception(error) if error else f.set_result(value)
+    return f
+
+
+@pytest.fixture
+def plain(monkeypatch):
+    monkeypatch.setattr(media, "speak", lambda *a: b"plain")
+
+
+def test_human_voice_is_used_when_installed(client, monkeypatch, plain):
+    seen = []
+    monkeypatch.setattr(tts, "ready", lambda: True)
+    monkeypatch.setattr(tts, "submit", lambda text, who, gone: seen.append((text, who)) or done(b"human"))
+    config.save({"speech": "relay", "speech_key": "", "speaker": "dylan"})          # relay without a key: local
+    r = client.post("/api/tts", json={"text": "你好"})
+    assert (r.content, r.headers["content-type"], seen) == (b"human", "audio/wav", [("你好", "dylan")])
+    config.save({"speaker": ""})
+    assert client.post("/api/tts", json={"text": "你好"}).content == b"plain"
+
+
+def test_system_voice_when_missing_or_broken(client, monkeypatch, plain):
+    monkeypatch.setattr(tts, "ready", lambda: False)
+    assert client.post("/api/tts", json={"text": "你好"}).content == b"plain"
+    assert client.get("/api/system").json()["speech"]["people"] == {}
+    monkeypatch.setattr(tts, "ready", lambda: True)
+    monkeypatch.setattr(tts, "submit", lambda *a: done(error=RuntimeError("坏了")))
+    assert client.post("/api/tts", json={"text": "你好"}).content == b"plain"
+
+
+def test_speaker_setting_is_checked(client):
+    assert client.patch("/api/settings", json={"speaker": "vivian"}).json()["speaker"] == "vivian"
+    assert client.patch("/api/settings", json={"speaker": ""}).status_code == 200
+    assert client.patch("/api/settings", json={"speaker": "../x"}).status_code == 422
+
+
+def test_abandoned_sentence_is_not_synthesised(monkeypatch):
+    class Model:
+        sample_rate = 24000
+        def generate(self, *a, **k): raise AssertionError("不该合成")
+    monkeypatch.setattr(tts, "_load", lambda: Model())
+    gone = threading.Event(); gone.set()
+    assert tts.submit("没人听了", "uncle_fu", gone).result(5) == b""
+
+
+def test_disconnect_leaves_the_line(monkeypatch):
+    def wait(text, gone):
+        assert gone.wait(5)
+        return b"", "audio/wav"
+    monkeypatch.setattr(media, "say", wait)
+
+    class Req:
+        async def receive(self): return {"type": "http.disconnect"}
+    assert asyncio.run(api.read_aloud(api.Say(text="你好"), Req())).body == b""

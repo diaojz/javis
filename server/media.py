@@ -3,7 +3,7 @@ import base64, io, json, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import httpx
-from . import config
+from . import config, tts
 from .parsers import ts
 
 # MLX streams are bound to a thread, so speech recognition owns one.
@@ -169,11 +169,16 @@ def _relay(s, path, **kw):
     return r
 
 
-def say(text: str) -> tuple[bytes, str]:
+def say(text: str, gone: threading.Event | None = None) -> tuple[bytes, str]:
     s = config.load()
     if config.relay_speech(s):
         r = _relay(s, "/tts", json={"text": text, "voice_id": s["speech_voice"], "language": "zh"})
         return r.content, "audio/mpeg"
+    if s["speaker"] and tts.ready():
+        try:
+            return tts.submit(text, s["speaker"], gone).result(), "audio/wav"
+        except Exception as e:                     # a plain voice is better than none
+            print("真人声朗读失败，改用系统声音：", type(e).__name__, e)
     return speak(text, s["voice"], s["speech_rate"]), "audio/wav"
 
 

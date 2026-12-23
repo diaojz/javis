@@ -6,7 +6,7 @@ JARVIS 是一个本地优先的个人记忆与数字分身智能体：Python（F
 
 ## 目录约定
 
-- `server/`：后端全部模块（`app.py` 入口、`brain.py` 模型调用、`store.py` 检索与存储、`ingest.py` 导入队列、`parsers.py` 解析器、`media.py` 语音与视觉、`config.py` 配置与路径）。
+- `server/`：后端全部模块（`app.py` 入口、`brain.py` 模型调用、`store.py` 检索与存储、`ingest.py` 导入队列、`parsers.py` 解析器、`media.py` 语音与视觉、`tts.py` 本机真人声、`config.py` 配置与路径）。
 - `web/`：前端 Vite + TypeScript 源码在 `web/src/`，构建产物在 `web/dist/`（已忽略，不入库）。
 - `data/`、`models/`、`.build/`、`web/public/mp/`：运行时数据、本地模型与构建日志，全部在 `.gitignore` 中，禁止提交。
 - `tests/`：pytest 测试目录。
