@@ -51,10 +51,10 @@ def _load(person: str = "uncle_fu"):
 
 
 def _speak(text: str, person: str, gone: threading.Event) -> bytes:
-    import mlx.core as mx, numpy as np
-    from scipy.io import wavfile
     if gone.is_set():
         return b""
+    import mlx.core as mx, numpy as np
+    from scipy.io import wavfile
     model = _load(person)
     mx.random.seed(7)                              # the same mood in every sentence
     parts = [np.array(r.audio, dtype=np.float32).reshape(-1) for r in
