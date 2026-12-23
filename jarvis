@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"
 PORT="${JARVIS_PORT:-8787}"
+browse() { if command -v xdg-open >/dev/null; then xdg-open "$1" >/dev/null 2>&1 || true; elif command -v open >/dev/null; then open "$1"; fi; }
 case "${1:-start}" in
   setup)
     command -v uv >/dev/null || { echo "缺少 uv：brew install uv"; exit 1; }
@@ -12,12 +13,12 @@ case "${1:-start}" in
   start)
     [ -d web/dist ] && [ -x .venv/bin/python ] || "$0" setup
     if curl -s --noproxy '*' -m 2 "http://127.0.0.1:$PORT/api/system" | grep -q '"personas"'; then
-      echo "JARVIS 已在运行"; [ -n "$JARVIS_NO_OPEN" ] || open "http://127.0.0.1:$PORT"; exit 0
+      echo "JARVIS 已在运行"; [ -n "$JARVIS_NO_OPEN" ] || browse "http://127.0.0.1:$PORT"; exit 0
     fi
     if command -v ollama >/dev/null && ! curl -s --noproxy '*' -m 2 http://127.0.0.1:11434/api/tags >/dev/null; then
       nohup ollama serve >/dev/null 2>&1 &
     fi
-    [ -n "$JARVIS_NO_OPEN" ] || (for _ in $(seq 60); do sleep 0.5; curl -s --noproxy '*' -m 1 "http://127.0.0.1:$PORT/api/system" >/dev/null && { open "http://127.0.0.1:$PORT"; break; }; done) &
+    [ -n "$JARVIS_NO_OPEN" ] || (for _ in $(seq 60); do sleep 0.5; curl -s --noproxy '*' -m 1 "http://127.0.0.1:$PORT/api/system" >/dev/null && { browse "http://127.0.0.1:$PORT"; break; }; done) &
     echo "JARVIS → http://127.0.0.1:$PORT  （Ctrl+C 退出）"
     exec .venv/bin/python -m server.app ;;
   *) exec .venv/bin/python -m server.cli "$@" ;;

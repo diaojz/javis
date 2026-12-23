@@ -129,18 +129,19 @@ const timeline: Panel = async (c, box, alive) => {
   const all = `${months[0][0]} 至 ${months.at(-1)![0]}`, label = h('p', { class: 'hint' }, all)
   const more = h('button', { type: 'button', class: 'ghost wide', onclick: act(() => load(false)) }, '更早')
   box.append(h('div', { class: 'bars' }, bars), label, list, more)
-  let before: number | null = null
+  let before: number | null = null, beforeId: number | null = null
   async function load(reset: boolean) {
     const my = reset ? ++turn : turn
-    if (reset) before = range ? range[1] : null
+    if (reset) { before = range ? range[1] : null; beforeId = null }
     const q = new URLSearchParams({ limit: '60' })
     if (before !== null) q.set('before', String(before))
+    if (beforeId !== null) q.set('before_id', String(beforeId))
     if (range) q.set('after', String(range[0]))
     const ms = await get<Memory[]>(`/p/${c.pid}/timeline?${q}`)
     if (!alive() || my !== turn) return
     if (reset) list.replaceChildren()
     list.append(...ms.map(m => memoryCard(c, m)))
-    before = ms.at(-1)?.ts ?? before
+    before = ms.at(-1)?.ts ?? before; beforeId = ms.at(-1)?.id ?? beforeId
     more.hidden = ms.length < 60
   }
   await load(true)
@@ -187,7 +188,7 @@ const portrait: Panel = async (c, box, alive) => {
     box.replaceChildren(
       busy ? h('div', { class: 'job running' }, h('span', { class: 'name' }, '正在生成画像'), h('span', { class: 'step' }, s!.step), h('progress', { max: 1, value: s!.progress })) : '',
       s?.state === 'failed' ? h('p', { class: 'warn' }, '生成失败：' + s.error) : '',
-      p ? h('p', { class: 'summary' }, p.summary) : empty(c.stats.chunks ? '让本地模型通读一批代表性的记忆，归纳出你是怎样的人。每条结论都附原文依据。' : '先导入一些资料，才能生成画像。'))
+      p ? h('p', { class: 'summary' }, p.summary) : empty(c.stats.chunks ? `让模型通读一批代表性的记忆，归纳出你是怎样的人。每条结论都附原文依据。${c.sys.llm.local ? '全程在这台电脑上处理。' : '这些记忆片段会发送给你设置的云端模型服务。'}` : '先导入一些资料，才能生成画像。'))
     if (p) {
       for (const [k, name] of GROUPS) {
         const xs = p[k] as Claim[]

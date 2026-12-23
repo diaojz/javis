@@ -1,5 +1,5 @@
 """Import queue: files, folders, inbox, voice, notes and local macOS sources."""
-import json, os, re, shutil, sqlite3, stat, tempfile, threading, time, traceback, uuid, zipfile
+import os, re, shutil, sqlite3, stat, tempfile, threading, time, traceback, uuid, zipfile
 from pathlib import Path
 from queue import Queue
 from . import config, media, parsers, store
@@ -274,15 +274,15 @@ def read_connector(kind: str, src: Path) -> parsers.Parsed:
                         "LEFT JOIN chat c ON c.ROWID=j.chat_id ORDER BY m.date"):
                     body = (text or attributed(blob)).replace("\ufffc", "").strip()
                     if body:
-                        t = t / 1e9 if t > 1e11 else t
-                        out.messages.append((room or who or "iMessage", "我" if me else who or "未知", t + APPLE, body))
+                        t = (t / 1e9 if t > 1e11 else t) + APPLE if t else None
+                        out.messages.append((room or who or "iMessage", "我" if me else who or "未知", t, body))
             elif kind == "calls":
                 for t, dur, who, name, orig, ans in db.execute(
                         "SELECT ZDATE,ZDURATION,ZADDRESS,ZNAME,ZORIGINATED,ZANSWERED FROM ZCALLRECORD ORDER BY ZDATE"):
                     who = who.decode() if isinstance(who, bytes) else who
                     peer = name or who or "未知号码"
                     typ = "拨出" if orig else "接听" if ans else "未接"
-                    out.items.append({"kind": "call", "ts": t + APPLE, "people": [peer], "text": f"通话记录：{typ}，对方 {peer}，时长 {int(dur or 0)} 秒"})
+                    out.items.append({"kind": "call", "ts": t + APPLE if t else None, "people": [peer], "text": f"通话记录：{typ}，对方 {peer}，时长 {int(dur or 0)} 秒"})
             elif kind == "chrome":
                 for url, title, t, n in db.execute("SELECT url,title,last_visit_time,visit_count FROM urls WHERE title<>'' ORDER BY last_visit_time DESC LIMIT 20000"):
                     out.items.append({"kind": "web", "ts": t / 1e6 - 11644473600, "text": f"浏览网页《{title}》 {url.split('?')[0][:160]}（访问 {n} 次）"})
@@ -300,7 +300,7 @@ def queue_connector(pid, kind, src: Path | None = None):
         if kind == "calls" or kind == "chrome":     # small records: pack neighbours together
             packed, cur = [], None
             for it in sorted(p.items, key=lambda i: i["ts"] or 0):
-                if cur and len(cur["text"]) < 380 and it["ts"] - cur["ts"] < 86400 * 3:
+                if cur and len(cur["text"]) < 380 and (it["ts"] or 0) - (cur["ts"] or 0) < 86400 * 3:
                     cur["text"] += "\n" + it["text"]; cur["people"] = list(dict.fromkeys(cur.get("people", []) + it.get("people", [])))
                 else:
                     cur = dict(it); packed.append(cur)

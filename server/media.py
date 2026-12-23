@@ -1,5 +1,5 @@
 """Speech, picture and video understanding. Only live speech may use the relay; imported files stay on this machine."""
-import base64, io, json, re, subprocess, threading
+import base64, io, json, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import httpx
@@ -9,12 +9,16 @@ from .parsers import ts
 # MLX streams are bound to a thread, so speech recognition owns one.
 _asr = ThreadPoolExecutor(1, thread_name_prefix="asr")
 _say = threading.Semaphore(3)
+MAC = sys.platform == "darwin"                     # speech and OCR come with macOS; elsewhere they are left out
 # Subtitle credits that Whisper learned from videos and invents on noise.
 GHOST = re.compile(r"请不吝点赞|打赏支持明镜|字幕由.{0,12}(?:提供|制作)|^以下是普通话的句子")
 
 
 def run(*cmd, timeout=1800):
-    r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    try:
+        r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        raise RuntimeError(f"这台电脑上没有 {cmd[0]}，请先安装") from None
     if r.returncode:
         raise RuntimeError(f"{Path(str(cmd[0])).name} 失败：{r.stderr.decode(errors='replace').strip()[-240:]}")
     return r.stdout
@@ -48,6 +52,8 @@ def transcribe(p: Path, names=()) -> list[dict]:
     pcm = _pcm(p)
     if pcm is None:
         return []
+    if not MAC:
+        raise SpeechError("本机语音识别只支持 macOS，请在设置里改用云端语音")
     prompt = "以下是普通话的句子，使用简体中文和标点。" + (f"提到的人和词：{'、'.join(names)}。" if names else "")
     r = _asr.submit(_transcribe, pcm, config.load()["whisper"], prompt).result()
     return [{"start": s["start"], "end": s["end"], "text": s["text"].strip()} for s in r["segments"]
@@ -79,6 +85,8 @@ def open_image(src):
 
 
 def ocr(im) -> str:
+    if not MAC:
+        return ""
     from ocrmac import ocrmac
     return " ".join(t for t, conf, _ in ocrmac.OCR(im, language_preference=["zh-Hans", "en-US"]).recognize() if conf >= 0.3)
 
@@ -125,11 +133,15 @@ def frames(p: Path, duration: float, n=8):
 
 
 def voices() -> list[str]:
+    if not MAC:
+        return []
     out = run("say", "-v", "?").decode()
     return [m[1].strip() for l in out.splitlines() if (m := re.match(r"(.+?)\s+(zh_\w+|en_GB|en_US)\s+#", l))]
 
 
 def speak(text: str, voice: str, rate: int) -> bytes:
+    if not MAC:
+        raise SpeechError("本机朗读只支持 macOS，请在设置里改用云端语音")
     import tempfile
     with _say, tempfile.TemporaryDirectory() as d:
         src, out = Path(d) / "t.txt", Path(d) / "o.wav"

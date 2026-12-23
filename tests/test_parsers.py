@@ -1,7 +1,6 @@
 import json
 from datetime import datetime
 import pytest
-from server import parsers
 from server.parsers import Unsupported, chat_chunks, parse, split, ts
 
 

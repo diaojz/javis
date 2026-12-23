@@ -52,6 +52,7 @@ def ts(v):
     except (ValueError, TypeError):
         pass
     pm = "下午" in s or "晚上" in s
+    noon = "中午" in s
     am = "上午" in s or "凌晨" in s or "早上" in s
     s = re.sub(r"(上午|下午|晚上|凌晨|早上|中午|星期.|周.)", " ", s)
     s = re.sub(r"[年月/.](?=\s*\d)", "-", s).replace("日", " ").replace(",", " ")
@@ -59,7 +60,7 @@ def ts(v):
     for f in FORMATS:
         try:
             d = datetime.strptime(s, f)
-            if pm and d.hour < 12:
+            if (pm and d.hour < 12) or (noon and d.hour < 5):      # 中午1:30 is 13:30, 中午11:30 stays
                 d = d.replace(hour=d.hour + 12)
             if am and d.hour == 12:
                 d = d.replace(hour=0)
@@ -176,7 +177,7 @@ def table(p: Path, out: Parsed):
     try:
         dialect = csv.Sniffer().sniff(s[:8000], ",\t;|")
     except csv.Error:
-        dialect = csv.excel_tab if p.suffix == ".tsv" else csv.excel
+        dialect = csv.excel_tab if p.suffix.lower() == ".tsv" else csv.excel
     csv.field_size_limit(10**8)
     grid(list(csv.reader(io.StringIO(s), dialect)), p.stem, out)
 
@@ -197,9 +198,9 @@ def grid(g: list[list], stem: str, out: Parsed):
 
 def jsonish(p: Path, out: Parsed):
     s = read_text(p).strip()
-    if p.suffix == ".jsonl":
+    if p.suffix.lower() == ".jsonl":
         return rows([json.loads(l) for l in s.splitlines() if l.strip()], p.stem, out)
-    if p.suffix == ".js":                   # X/Twitter archive: window.YTD.tweets.part0 = [...]
+    if p.suffix.lower() == ".js":                   # X/Twitter archive: window.YTD.tweets.part0 = [...]
         m = re.match(r"^window\.[\w.]+\s*=\s*", s)
         if not m:
             raise Unsupported("这个 .js 不是 X/Twitter 归档数据")

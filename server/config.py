@@ -63,7 +63,7 @@ def llm(s: dict | None = None) -> dict:
 
 
 def relay_speech(s: dict) -> bool:
-    return s["speech"] == "relay" and bool(s["speech_key"])
+    return s["speech"] == "relay" and bool(s["speech_url"] and s["speech_key"])
 
 
 def v1(url: str) -> str:

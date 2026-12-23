@@ -150,6 +150,12 @@ class Vault:
             db.executemany("INSERT INTO messages(doc_id,conv,sender,ts,text) VALUES(?,?,?,?,?)",
                            [(doc_id, *r) for r in rows])
 
+    def asset(self, sub: str, name: str):
+        """Path of a stored file. The name comes from the database, and a restored pack can carry any name: stay inside."""
+        base = (self.dir / sub).resolve()
+        p = (base / name).resolve()
+        return p if p.parent == base else None
+
     def delete_doc(self, doc_id: int):
         with self.tx() as db:
             row = db.execute("SELECT file FROM docs WHERE id=?", (doc_id,)).fetchone()
@@ -162,10 +168,10 @@ class Vault:
                 self.index.remove(r[0])
             shared = row[0] and db.execute("SELECT 1 FROM docs WHERE file=?", (row[0],)).fetchone()
         self.save_index()
-        for t in {r[1] for r in rows if r[1]}:
-            (self.dir / "thumbs" / t).unlink(missing_ok=True)
-        if row[0] and not shared:
-            (self.dir / "files" / row[0]).unlink(missing_ok=True)
+        gone = [("thumbs", t) for t in {r[1] for r in rows if r[1]}] + ([("files", row[0])] if row[0] and not shared else [])
+        for sub, name in gone:
+            if p := self.asset(sub, name):
+                p.unlink(missing_ok=True)
         return True
 
     # ---- read

@@ -115,7 +115,7 @@ class Settings(BaseModel):
     local_url: str | None = Field(None, pattern="^https?://")
     local_model: str | None = None
     speech: str | None = Field(None, pattern="^(relay|local)$")
-    speech_url: str | None = Field(None, pattern="^https?://")
+    speech_url: str | None = Field(None, pattern="^(https?://|$)")
     speech_key: str | None = None
     speech_voice: str | None = Field(None, pattern="^[A-Za-z0-9_-]{1,64}$")
     voice: str | None = None
@@ -272,17 +272,27 @@ def chunk(pid: str, cid: int):
 
 
 @app.get("/api/p/{pid}/timeline")
-def timeline(pid: str, before: float | None = None, after: float | None = None, limit: int = 60):
+def timeline(pid: str, before: float | None = None, before_id: int | None = None, after: float | None = None, limit: int = 60):
     v, w, a = V(pid), "ts IS NOT NULL", []
-    if before is not None:
+    if before is not None and before_id is not None:      # many messages share one second: page by (ts, id)
+        w += " AND (ts<? OR (ts=? AND id<?))"
+        a += [before, before, before_id]
+    elif before is not None:
         w += " AND ts<?"
         a.append(before)
     if after is not None:
         w += " AND ts>=?"
         a.append(after)
-    ids = [r[0] for r in v.db.execute(f"SELECT id FROM chunks WHERE {w} ORDER BY ts DESC LIMIT ?", (*a, max(1, min(limit, 200))))]
+    ids = [r[0] for r in v.db.execute(f"SELECT id FROM chunks WHERE {w} ORDER BY ts DESC, id DESC LIMIT ?", (*a, max(1, min(limit, 200))))]
     got = v.get(ids)
     return [got[i] for i in ids]
+
+
+def asset(v, sub: str, name: str):
+    p = v.asset(sub, name)
+    if not p or not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p)
 
 
 @app.get("/api/p/{pid}/thumb/{cid}")
@@ -291,7 +301,7 @@ def thumb(pid: str, cid: int):
     r = v.db.execute("SELECT thumb FROM chunks WHERE id=?", (cid,)).fetchone()
     if not r or not r[0]:
         raise HTTPException(404)
-    return FileResponse(v.dir / "thumbs" / r[0])
+    return asset(v, "thumbs", r[0])
 
 
 @app.get("/api/p/{pid}/media/{doc}")
@@ -300,7 +310,7 @@ def media_file(pid: str, doc: int):
     r = v.db.execute("SELECT file FROM docs WHERE id=?", (doc,)).fetchone()
     if not r or not r[0]:
         raise HTTPException(404)
-    return FileResponse(v.dir / "files" / r[0])
+    return asset(v, "files", r[0])
 
 
 @app.get("/api/p/{pid}/docs")
@@ -369,7 +379,9 @@ def connect(pid: str, kind: str):
 
 @app.get("/api/p/{pid}/jobs")
 def job_list(pid: str):
-    return [ingest.public(j) for j in sorted(list(ingest.jobs.values()), key=lambda j: -j["created"]) if j["persona"] == pid][:300]
+    first = {"running": 0, "failed": 1}                 # a long queue must not push these off the list
+    js = [j for j in list(ingest.jobs.values()) if j["persona"] == pid]
+    return [ingest.public(j) for j in sorted(js, key=lambda j: (first.get(j["state"], 2), -j["created"]))[:300]]
 
 
 @app.post("/api/transcribe")

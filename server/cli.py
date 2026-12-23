@@ -1,5 +1,5 @@
 """jarvis command line: talks to the running local server."""
-import argparse, json, mimetypes, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, json, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from . import config
 

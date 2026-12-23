@@ -36,6 +36,8 @@ def _build(v, n):
     k = int(np.clip(round((len(rows) / 9) ** 0.5), 2, 14))
     km = MiniBatchKMeans(k, random_state=7, n_init=5, batch_size=1024).fit(P)
     lab, C = km.labels_, km.cluster_centers_
+    used, lab = np.unique(lab, return_inverse=True)  # identical memories leave some clusters empty
+    C, k = C[used], len(used)
     c4 = _pca4(C)
     c4 = c4 / (np.linalg.norm(c4, axis=1, keepdims=True) + 1e-6) * (0.55 + 0.45 * _unit(np.linalg.norm(c4, axis=1)))[:, None]
     for _ in range(60):                             # push cluster centres apart so labels stay readable

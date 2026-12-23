@@ -2,7 +2,7 @@
 import json, random, re, threading, time, traceback
 from datetime import datetime
 import httpx
-from . import config, ingest, store
+from . import config, ingest
 
 WEEK = "一二三四五六日"
 KIND = {"chat": "聊天", "note": "笔记", "post": "发帖", "voice": "语音", "video": "视频", "image": "照片", "call": "通话", "mail": "邮件",
@@ -26,13 +26,17 @@ def _events(r):
             yield d
 
 
+THINKS = re.compile(r"gpt-(?:[5-9]|\d\d|oss)|o\d")      # reasoning models; gpt-4o, gpt-4.1 and older reject reasoning_effort
+
+
 def _openai(c, m, messages, temperature, limit, fmt):
     """Chat Completions first; a relay that only speaks the Codex-native Responses API gets a second try."""
     if fmt:
         messages = [messages[0] | {"content": messages[0]["content"] + "\n只输出符合此 JSON Schema 的 JSON：" + json.dumps(fmt)}, *messages[1:]]
     base, head = config.v1(m["url"]), {"Authorization": f"Bearer {m['key']}"} if m["key"] else {}
     chat = {"model": m["model"], "messages": messages, "stream": True}
-    if m["model"].startswith("gpt-"):               # reasoning models: no temperature, and thinking counts as output
+    thinks = bool(THINKS.match(m["model"]))
+    if thinks:                                      # no temperature, and thinking counts as output
         chat |= {"max_completion_tokens": limit + 4000, "reasoning_effort": "low"}
     else:
         chat |= {"temperature": temperature, "max_tokens": limit}
@@ -48,8 +52,9 @@ def _openai(c, m, messages, temperature, limit, fmt):
         code, why = r.status_code, r.read().decode(errors="replace")[:200]
     if code not in (400, 404, 405, 422) or not m["model"].startswith("gpt-"):
         raise LLMError(f"模型服务返回 {code}：{why}")
-    body = {"model": m["model"], "instructions": messages[0]["content"], "input": messages[1:], "stream": True, "store": False,
-            "reasoning": {"effort": "low"}}
+    body = {"model": m["model"], "instructions": messages[0]["content"], "input": messages[1:], "stream": True, "store": False}
+    if thinks:
+        body["reasoning"] = {"effort": "low"}
     if fmt:
         body["text"] = {"format": {"type": "json_object"}}
     with c.stream("POST", base + "/responses", json=body, headers=head) as r:
