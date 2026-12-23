@@ -83,13 +83,15 @@ const mask = new Mask(sky)
 const forms = h('div', { class: 'modes forms', role: 'group', 'aria-label': '外观' }, ([['tree', '记忆树'], ['suit', '战甲']] as [Form, string][]).map(([f, name]) =>
   h('button', { type: 'button', 'data-f': f, onclick: () => void wear(f).catch(oops) }, name)))
 const faceBtn = h('button', { type: 'button', class: 'ghost face', 'aria-haspopup': 'dialog', onclick: () => mask.dialog(ctx.pid) }, '换脸')
+let worn: Form = 'tree'
 async function wear(f: Form) {
   const draw = (f: Form) => {
     forms.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f))); faceBtn.hidden = f !== 'suit'
     document.getElementById('sky')!.setAttribute('aria-label', f === 'suit' ? '战甲与记忆' : '记忆树')
   }
-  draw(f)
-  try { await sky.setForm(f); localStorage.setItem('form', f) } catch (e) { draw('tree'); throw e }
+  worn = f; draw(f)
+  // The suit may load slowly: only the last choice is remembered.
+  try { await sky.setForm(f); if (worn === f) localStorage.setItem('form', f) } catch (e) { draw('tree'); throw e }
 }
 const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
 const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
