@@ -413,8 +413,9 @@ def job_list(pid: str):
 
 
 @app.post("/api/transcribe")
-def transcribe(file: UploadFile = File()):
-    a = config.load()["active"]
+def transcribe(file: UploadFile = File(), call: bool = False):
+    # In the short sentences of a phone call Whisper sometimes reads the list of names out: leave it away.
+    a = "" if call else config.load()["active"]
     v = store.vault(a) if a else None
     names = [n for n in v.names() if n != "我"] + [p["name"] for p in v.people(16) if not p["self"]] if v else []
     with tempfile.TemporaryDirectory() as d:
@@ -472,6 +473,7 @@ def clear_dialog(pid: str, mode: str = "jarvis"):
 class Ask(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     mode: str = Field("jarvis", pattern="^(jarvis|twin)$")
+    voice: bool = False                                 # a phone call: short and spoken
 
 
 class Search(BaseModel):
@@ -494,7 +496,7 @@ def sse(events):
 
 @app.post("/api/p/{pid}/chat")
 def chat(pid: str, b: Ask):
-    return sse(brain.chat(V(pid), b.text.strip(), b.mode))
+    return sse(brain.chat(V(pid), b.text.strip(), b.mode, b.voice))
 
 
 @app.post("/api/p/{pid}/ask")

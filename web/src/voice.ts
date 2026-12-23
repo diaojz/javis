@@ -29,6 +29,11 @@ export class Speaker {
   private node: AudioBufferSourceNode | null = null
   private abort = new AbortController()
 
+  /** Audible right now. */
+  get on() { return !!this.node }
+  /** Sentences that are still to be read. */
+  left = 0
+
   push(t: string) {
     this.buf += t
     if (this.whole) return
@@ -40,7 +45,7 @@ export class Speaker {
   line(t: string) { this.stop(); this.say(t) }
   flush() { const t = this.buf; this.buf = ''; this.begun = false; for (const p of this.whole ? pieces(t) : [t]) this.say(p) }
   stop() {
-    this.gen++; this.buf = ''; this.begun = false; this.abort.abort(); this.abort = new AbortController()
+    this.gen++; this.buf = ''; this.begun = false; this.left = 0; this.abort.abort(); this.abort = new AbortController()
     this.node?.stop(); this.node = null
     this.tail = Promise.resolve(); this.onlevel(0); this.onspeak(false)
   }
@@ -49,12 +54,13 @@ export class Speaker {
     if (!/[\p{L}\p{N}]/u.test(text)) return
     // Fetch right away, play in order.
     const wav = fetchSpeech(text, this.abort.signal)
-    wav.catch(() => {})
+    wav.catch(() => {}); this.left++
     this.tail = this.tail.then(async () => {
       if (gen !== this.gen) return
       try {
         const buf = await wav
         if (gen === this.gen) await this.play(buf)
+        if (gen === this.gen && !--this.left) this.onspeak(false)
       } catch (e) {
         if (gen === this.gen) { this.stop(); this.onerror(e as Error) }
       }

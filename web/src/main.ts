@@ -18,6 +18,7 @@ import type { Ctx } from './panels'
 import { Sfx } from './sfx'
 import { audio, listening, record, Speaker } from './voice'
 import type { Recording } from './voice'
+import { Call } from './call'
 
 const app = document.getElementById('app')!
 const NONE: Stats = { chunks: 0, chars: 0, first: null, last: null, docs: 0, messages: 0, people: 0, kinds: {}, months: [], bytes: 0, people_top: [], inbox: '' }
@@ -27,7 +28,8 @@ catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebG
 if (import.meta.env.DEV) (window as unknown as { __sky: Stage }).__sky = sky
 sky.setParts(Object.entries(PANELS).map(([key, [name]]) => ({ key, name })))
 
-const sfx = new Sfx(audio); sfx.muted = () => listening
+const call = new Call()
+const sfx = new Sfx(audio); sfx.muted = () => listening || call.on
 sky.oncue = (k, tune) => sfx.play(k, tune)
 const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
 const energy = (v: number) => { sky.setEnergy(v); if (!rec && !answering) sky.setVoice(v > 0.02 ? 'speak' : 'idle') }
@@ -101,6 +103,8 @@ const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
 const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
 const send = h('button', { type: 'submit', class: 'send' }, '发送')
 const mic = h('button', { type: 'button', class: 'ghost mic', onclick: listen }, '说话')
+const callBtn = h('button', { type: 'button', class: 'ghost call', title: '连续语音对话，随时可以插话', onclick: () => void dial() }, '通话')
+const callHint = h('p', { class: 'hint', role: 'status', hidden: true })
 const voiceBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': String(aloud), onclick: () => {
   aloud = !aloud; localStorage.setItem('aloud', aloud ? '1' : '0'); voiceBtn.setAttribute('aria-pressed', String(aloud)); if (!aloud) speaker.stop()
 } }, '朗读')
@@ -134,8 +138,8 @@ function gestureGuide() {
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对象' },
   (['jarvis', 'twin'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m; void history().catch(oops) } } })))
 const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventDefault(); if (answering) answering.abort(); else void ask(input.value) } },
-  h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空')), input,
-  h('div', { class: 'row' }, mic, voiceBtn, sfxBtn, handBtn, h('span', { class: 'grow' }), send))
+  h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空')), callHint, input,
+  h('div', { class: 'row' }, callBtn, mic, voiceBtn, sfxBtn, handBtn, h('span', { class: 'grow' }), send))
 const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
 const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
 const talk = h('section', { class: 'talk' }, log, form)
@@ -149,7 +153,7 @@ const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
 const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn), nav, talk, drawer, camBox, tip, dropHint]
 if (DEMO) {                                        // speech needs the local backend
-  mic.hidden = voiceBtn.hidden = true
+  callBtn.hidden = mic.hidden = voiceBtn.hidden = true
   shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
 }
 const hands: Hands = new Hands(video, r => pointer.take(r), s => { if (camState.textContent !== s) camState.textContent = s })
@@ -185,7 +189,7 @@ const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(
 input.addEventListener('input', grow)
 input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!answering) void ask(input.value) } })
 speaker.onlevel = energy
-speaker.onspeak = on => sfx.duck(on)
+speaker.onspeak = on => { sfx.duck(on); if (on) unheard = ''; callState() }
 speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + e.message, true) }
 
 function insets() {
@@ -198,7 +202,7 @@ addEventListener('resize', insets)
 // ---------------------------------------------------------------- boot
 async function boot() {
   const s = ctx.sys = await get<System>('/system')
-  answering?.abort(); speaker.stop(); hide()
+  call.stop(); answering?.abort(); speaker.stop(); hide()
   const p = s.personas.find(x => x.id === s.active)
   if (!p) return welcome()
   ctx.pid = p.id; ctx.persona = p; ctx.jobs = []; stale = false
@@ -403,14 +407,15 @@ function clearLog() {
   }) }, '清空')))
 }
 
-async function ask(raw: string) {
+async function ask(raw: string, live = false) {
   const text = raw.trim()
   if (!text || answering) return
   speaker.stop()
   const my = answering = new AbortController(), pid = ctx.pid
   const body = h('div', { class: 'answer' }), status = h('p', { class: 'hint' }, '正在翻找记忆'), out = bubble('assistant', body, status)
   log.querySelector('.intro')?.remove()
-  log.append(bubble('user', text), out)
+  const asked = bubble('user', text), loud = aloud || live
+  log.append(asked, out); callState()
   input.value = ''; grow(); send.textContent = '停止'; bottom(); stageVoice('think'); energy(0.35)
   let full = '', ids: number[] = [], saved = false, drawn = 0
   const draw = () => {
@@ -420,26 +425,28 @@ async function ask(raw: string) {
     if (stick) bottom()
   }
   try {
-    for await (const [ev, d] of chat(pid, text, mode, my.signal)) {
+    for await (const [ev, d] of chat(pid, text, mode, my.signal, live)) {
       if (ev === 'recall') {
         ids = d.hits.map((x: Memory) => x.id)
         status.textContent = ids.length ? `想起 ${ids.length} 段记忆，用时 ${Math.round(d.ms)} 毫秒` : '没有找到相关记忆'
-        sky.highlight(ids, true); hud.set({ 检索: `${ids.length} 段 / ${Math.round(d.ms)} ms` }); if (ids.length) stageVoice(aloud ? 'speak' : 'think')
+        sky.highlight(ids, true); hud.set({ 检索: `${ids.length} 段 / ${Math.round(d.ms)} ms` }); if (ids.length) stageVoice(loud ? 'speak' : 'think')
       } else if (ev === 'token') {
         full += d
-        if (aloud) speaker.push(d)
+        if (loud) speaker.push(d)
         drawn ||= requestAnimationFrame(draw)
       } else if (ev === 'done') hud.set({ 首字: `${(d.first_ms / 1000).toFixed(1)} s` })
       else if (ev === 'memory') { saved = true; toast('已记住') }
       else if (ev === 'error') out.append(h('p', { class: 'warn' }, d.message))
     }
-    if (aloud) speaker.flush()
+    if (loud) speaker.flush()
+    unheard = ''
   } catch (e) {
     speaker.stop()
-    out.append(h('p', { class: 'warn' }, (e as Error).name === 'AbortError' ? '已停止，这次回答没有存进对话记录' : (e as Error).message))
+    if (live && !full && my.signal.aborted) { asked.remove(); out.remove() }       // he goes on talking: asked again as one
+    else out.append(h('p', { class: 'warn' }, (e as Error).name === 'AbortError' ? '已停止，这次回答没有存进对话记录' : (e as Error).message))
   }
   cancelAnimationFrame(drawn); draw()
-  if (answering === my) { answering = null; send.textContent = '发送'; stageVoice('idle'); energy(0) }
+  if (answering === my) { answering = null; send.textContent = '发送'; stageVoice('idle'); energy(0); callState() }
   if (saved && pid === ctx.pid) await refresh().catch(oops)
 }
 
@@ -455,6 +462,39 @@ async function listen() {
     if (t) { if (answering) { input.value = t; grow() } else void ask(t) } else toast('没有听到人声')
   } catch (e) { oops(e as Error) }
   rec = null; mic.disabled = false; mic.classList.remove('live'); mic.textContent = '说话'; stageVoice('idle'); energy(0)
+}
+
+// ---------------------------------------------------------------- phone call
+/** Said, but not answered yet: a pause in mid-sentence, or an answer that was cut off before its first word. */
+let unheard = '', turn: Promise<void> = Promise.resolve()
+function callState() {
+  callHint.hidden = !call.on
+  if (call.on) callHint.textContent = call.busy ? '在听你说' : speaker.on ? '正在回答，可以直接插话' : answering || speaker.left ? '在想' : '通话中，直接说话'
+}
+async function dial() {
+  if (call.on) return call.stop()
+  if (rec) return
+  speaker.stop(); callBtn.disabled = true
+  try { await audio().resume(); await call.start() } catch (e) { oops(e as Error) }
+  callBtn.disabled = false
+  if (!call.on) return
+  unheard = ''; mic.disabled = true; callBtn.classList.add('live'); callBtn.textContent = '挂断'; callState()
+}
+call.over = () => speaker.on
+call.onlevel = v => { callBtn.style.setProperty('--level', String(v)); if (!speaker.on) sky.setEnergy(v) }
+call.onstart = () => { answering?.abort(); speaker.stop(); stageVoice('listen'); callState() }
+call.onsay = t => {
+  if (t) unheard = unheard ? `${unheard} ${t}` : t
+  if (!call.busy) {
+    if (unheard) turn = turn.then(async () => { if (call.on && !call.busy && unheard) await ask(unheard, true) }).catch(oops)
+    else stageVoice('idle')
+  }
+  callState()
+}
+call.onerror = oops
+call.onend = () => {
+  answering?.abort(); speaker.stop(); unheard = ''; stageVoice('idle')
+  mic.disabled = false; callBtn.classList.remove('live'); callBtn.textContent = '通话'; callState()
 }
 
 // ---------------------------------------------------------------- files

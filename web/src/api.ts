@@ -53,7 +53,7 @@ export const post = async <T>(p: string, b?: unknown): Promise<T> => (await raw(
 export const patch = async <T>(p: string, b: unknown): Promise<T> => (await raw('PATCH', p, b)).json()
 export const del = async <T>(p: string): Promise<T> => (await raw('DELETE', p)).json()
 
-export const chat = (pid: string, text: string, mode: Mode, signal: AbortSignal) => events(`/p/${pid}/chat`, { text, mode }, signal)
+export const chat = (pid: string, text: string, mode: Mode, signal: AbortSignal, voice = false) => events(`/p/${pid}/chat`, { text, mode, voice }, signal)
 
 /** POST and yield the server-sent events that come back. */
 export async function* events(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<[string, any]> {

@@ -56,7 +56,7 @@ def transcribe(p: Path, names=()) -> list[dict]:
         raise SpeechError("本机语音识别只支持 macOS，请在设置里改用云端语音")
     prompt = "以下是普通话的句子，使用简体中文和标点。" + (f"提到的人和词：{'、'.join(names)}。" if names else "")
     r = _asr.submit(_transcribe, pcm, config.load()["whisper"], prompt).result()
-    return [{"start": s["start"], "end": s["end"], "text": s["text"].strip()} for s in r["segments"]
+    return [{"start": s["start"], "end": s["end"], "text": s["text"].replace("\ufffd", "").strip()} for s in r["segments"]
             if s["text"].strip() and not GHOST.search(s["text"].strip()) and not (len(s["text"]) > 7 and s["text"].strip("。， ") in prompt) and s.get("no_speech_prob", 0) < 0.8 and s.get("compression_ratio", 1) < 2.6]
 
 

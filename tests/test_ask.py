@@ -56,3 +56,20 @@ def test_web_turns_links_into_marks(monkeypatch):
     text, src = brain.web(["q"])
     assert text == "新版 [W1]，旧版 [W2]，又见 [W1]"
     assert src == [{"n": 1, "url": "https://a.com/x", "title": "甲"}, {"n": 2, "url": "https://b.com", "title": "b.com"}]
+
+
+def test_a_phone_call_is_spoken_and_skips_the_slow_ranking(client, vault, monkeypatch):
+    from server import media
+    ingest.add_note(vault.id, "周末和外婆在海边看潮汐")
+    seen, ranked, real = [], [], type(vault).search
+    monkeypatch.setattr(brain, "stream", lambda ms, **k: seen.append(ms[0]["content"]) or iter(["好。"]))
+    monkeypatch.setattr(type(vault), "search", lambda self, *a, **k: ranked.append(k["rerank"]) or real(self, *a, **k | {"rerank": False}))
+    for voice in (True, False):
+        assert events(client.post(f"/api/p/{vault.id}/chat", json={"text": "海边潮汐", "voice": voice}))[-1][0] == "done"
+    assert ranked == [False, True] and "语音通话" in seen[0] and "语音通话" not in seen[1]
+    names = []
+    monkeypatch.setattr(media, "hear", lambda p, n=(): names.append(list(n)) or "好")
+    config.save({"active": vault.id})
+    for q in ("?call=1", ""):
+        assert client.post("/api/transcribe" + q, files={"file": ("a.wav", b"x")}).json() == {"text": "好"}
+    assert names[0] == [] and names[1]

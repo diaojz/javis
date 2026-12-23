@@ -137,7 +137,7 @@ def own_lines(v, hits, limit=14) -> list[str]:
     return list(dict.fromkeys(out))[:limit]
 
 
-def prompt(v, mode, text, hits, history):
+def prompt(v, mode, text, hits, history, voice=False):
     p, now = v.persona, datetime.now()
     name, me = p["name"], "、".join(n for n in v.names() if n != p["name"])
     memory = "\n\n".join(f"[{i}] {KIND.get(h['kind'], h['kind'])} · {day(h['ts'])} · {h['title']}\n{h['text']}" for i, h in enumerate(hits, 1))
@@ -160,6 +160,9 @@ def prompt(v, mode, text, hits, history):
         sys += f"\n自我介绍：{p['bio']}"
     if pt := portrait_text(v):
         sys += f"\n\n<画像>\n{pt}\n</画像>"
+    if voice:
+        sys += ("\n\n现在是语音通话，你的话会被直接念出来：像打电话一样口语化，通常 1 到 3 句，第一句尽量短；不用列表、括号、表情和网址，不要每次都先叫名字。"
+                "对方的话由语音识别得来，可能有同音错字，按意思理解；没听懂就简短追问。闲聊就正常接话，不必翻出记忆。")
     sys += f"\n\n<记忆片段>\n{memory or '（没有检索到相关记忆）'}\n</记忆片段>"
     return [{"role": "system", "content": sys}, *history, {"role": "user", "content": text}]
 
@@ -167,7 +170,7 @@ def prompt(v, mode, text, hits, history):
 REMEMBER = re.compile(r"^\s*(?:请|帮我)?(?:记住|记一下|记下来|remember)[:：,，\s]*(.{2,})", re.S | re.I)
 
 
-def chat(v, text: str, mode="jarvis"):
+def chat(v, text: str, mode="jarvis", voice=False):
     """Yields (event, data)."""
     past = v.db.execute("SELECT role,text FROM dialog WHERE mode=? ORDER BY id DESC LIMIT 8", (mode,)).fetchall()[::-1]
     history = [{"role": r[0], "content": re.sub(r"\s?\[\d+\]", "", r[1])[:900]} for r in past]
@@ -178,11 +181,12 @@ def chat(v, text: str, mode="jarvis"):
     if len(text) < 14 and past:                      # "那后来呢？" needs the previous question
         prev = next((r[1] for r in reversed(past) if r[0] == "user"), "")
         query = f"{prev[:200]} {text}"
-    hits, info = v.search(query, k=10, rerank=True)
+    # On the phone a second of silence is long: more memories, but not put in order first.
+    hits, info = v.search(query, k=16 if voice else 10, rerank=not voice)
     yield "recall", {"hits": hits, **info}
     out, t0, first = "", time.perf_counter(), None
     try:
-        for t in stream(prompt(v, mode, text, hits, history), temperature=0.8 if mode == "twin" else 0.5):
+        for t in stream(prompt(v, mode, text, hits, history, voice), temperature=0.8 if mode == "twin" else 0.5):
             first = first or time.perf_counter()
             out += t
             yield "token", t
