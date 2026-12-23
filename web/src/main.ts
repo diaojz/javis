@@ -2,23 +2,29 @@ import './style.css'
 import { chat, del, get, patch, post, raw, DEMO, KIND } from './api'
 import type { Atlas, Job, Memory, Mode, Stats, System, Turn } from './api'
 import { act, clock, h, modal, num, toast } from './dom'
-import { Galaxy } from './galaxy'
+import type { Effect, Target } from './machine'
+import { Machine } from './machine'
+import { bindInput } from './input'
+import type { Reading } from './gesture'
 import { Hands } from './hands'
 import { Hud } from './hud'
 import { PANELS, restoreDialog } from './panels'
+import { Stage } from './stage'
 import type { Ctx } from './panels'
 import { record, Speaker } from './voice'
 import type { Recording } from './voice'
 
 const app = document.getElementById('app')!
 const NONE: Stats = { chunks: 0, chars: 0, first: null, last: null, docs: 0, messages: 0, people: 0, kinds: {}, months: [], bytes: 0, people_top: [], inbox: '' }
-let sky: Galaxy
-try { sky = new Galaxy(document.getElementById('sky') as HTMLCanvasElement, document.getElementById('labels')!) }
-catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebGL，星图无法显示。请开启硬件加速后重试。')); throw e }
+let sky: Stage
+try { sky = new Stage(document.getElementById('sky') as HTMLCanvasElement, document.getElementById('labels')!) }
+catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebGL，全息界面无法显示。请开启硬件加速后重试。')); throw e }
+sky.setParts(Object.entries(PANELS).map(([key, [name]]) => ({ key, name })))
 
 const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
-const energy = (v: number) => { sky.setEnergy(v); hud.energy(v) }
-let mode: Mode = 'jarvis', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panel = '', panelTurn = 0
+const energy = (v: number) => { sky.setEnergy(v); if (!rec && !answering) sky.setVoice(v > 0.02 ? 'speak' : 'idle') }
+const stageVoice = (v: Parameters<Stage['setVoice']>[0]) => sky.setVoice(v)
+let mode: Mode = 'jarvis', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panelArg: string | undefined, drawnPanel = '', panelTurn = 0
 let answering: AbortController | null = null, rec: Recording | null = null, pollTimer = 0, stale = false
 
 const ctx: Ctx = {
@@ -26,11 +32,45 @@ const ctx: Ctx = {
   open: id => void openMemory(id), show, upload, poll, refresh, reboot: boot, say: t => speaker.line(t),
 }
 
+// ---------------------------------------------------------------- interaction
+const machine = new Machine(runEffect)
+function runEffect(e: Effect) {
+  switch (e.do) {
+    case 'skip': sky.skip(); break
+    case 'explode': sky.explode(e.to); break
+    case 'pull': sky.pull(e.v); break
+    case 'show': case 'hide': case 'close': break   // the state change already updates the drawer and dialogs
+    case 'memory': void openMemory(e.id); break
+    case 'island': sky.highlight(sky.cluster(e.c), true); break
+    case 'dark': sky.highlight(null); break
+    case 'home': sky.home(); break
+    case 'hold': sky.hold(); break
+    case 'turn': sky.turn(e.dx, e.dy); break
+    case 'fourth': sky.turnFourth(e.d); break
+    case 'zoom': sky.zoom(e.f); break
+    case 'throw': sky.throw(e.vx, e.vy); break
+    case 'cancel': if (e.who === 'hand') hands.cancel(); break
+    case 'hover': sky.setHover(e.at); break
+  }
+}
+
+machine.onchange = s => {
+  if (s.panel !== drawnPanel) {
+    if (drawnPanel) closeDrawer()
+    drawnPanel = s.panel
+    if (s.panel) renderDrawer(s.panel)
+    insets()
+  }
+  if (hands) hands.open = s.open
+  tooltip(s.hover)
+  document.body.classList.toggle('apart', s.open)
+}
+
 // ---------------------------------------------------------------- shell
 const who = h('button', { class: 'who', type: 'button', 'aria-haspopup': 'dialog', onclick: switcher })
 const facts = h('p', { class: 'facts' })
 const llm = h('button', { class: 'llm', type: 'button', onclick: () => show('settings') })
-const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => panel === k ? hide() : show(k) }, name)))
+const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
 const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
 const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
 const send = h('button', { type: 'submit', class: 'send' }, '发送')
@@ -40,9 +80,28 @@ const voiceBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': S
 } }, '朗读')
 const handBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', onclick: act(async () => {
   if (hands.on) hands.stop()
-  else { camBox.hidden = false; camState.textContent = '正在启动手势模型'; try { await hands.start() } finally { camBox.hidden = !hands.on } }
+  else {
+    if (localStorage.getItem('gesture-guide') !== '1') return void gestureGuide()
+    camBox.hidden = false; camState.textContent = '正在启动手势模型'; try { await hands.start() } finally { camBox.hidden = !hands.on }
+  }
   camBox.hidden = !hands.on; handBtn.setAttribute('aria-pressed', String(hands.on))
 }) }, '手势')
+
+function gestureGuide() {
+  const m = modal('隔空操作',
+    h('ol', { class: 'guide' },
+      h('li', {}, '食指指向：移动光标，靠近目标会轻微吸附'),
+      h('li', {}, '指向并短捏：选中'),
+      h('li', {}, '捏住拖动：旋转画面，松手保留惯性'),
+      h('li', {}, '双手捏住拉开或合拢：缩放'),
+      h('li', {}, '双掌张开向外拉或向内合：拆解 / 复位弦面'),
+      h('li', {}, '握拳移动：转动第四维'),
+      h('li', {}, '张开手掌停住片刻：取消、返回上一层')),
+    h('p', { class: 'hint' }, '摄像头画面只在本页处理，不上传、不保存。鼠标、触屏和键盘可以完成同样的操作。'),
+    h('div', { class: 'row end' }, h('button', { type: 'button', class: 'ghost', onclick: () => m.close() }, '先不用'),
+      h('button', { type: 'button', onclick: () => { m.close(); handBtn.click() } }, '已了解，打开摄像头')))
+  m.addEventListener('close', () => localStorage.setItem('gesture-guide', '1'))
+}
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对象' },
   (['jarvis', 'twin'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m; void history().catch(oops) } } })))
 const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventDefault(); if (answering) answering.abort(); else void ask(input.value) } },
@@ -60,8 +119,48 @@ if (DEMO) {                                        // speech needs the local bac
   mic.hidden = voiceBtn.hidden = true
   shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
 }
-const hands = new Hands(video, sky, s => { if (camState.textContent !== s) camState.textContent = s })
+const cursor = h('div', { class: 'hand-cursor', hidden: true })
+const hands = new Hands(video, onReading, s => { if (camState.textContent !== s) camState.textContent = s })
 const oops = (e: Error) => toast(e.message, true)
+
+function onReading(r: Reading) {
+  sky.setHands(r)
+  for (const ev of r.events) {
+    switch (ev.t) {
+      case 'point': {
+        const x = ev.x * innerWidth, y = ev.y * innerHeight, at = sky.pick(x, y, 26)
+        machine.send({ t: 'hover', at })
+        snapCursor(r, x, y, at)
+        continue
+      }
+      case 'away': machine.send({ t: 'hover', at: null }); break
+      case 'down': { const at = sky.pick(ev.x * innerWidth, ev.y * innerHeight, 26); machine.send({ t: 'hover', at }); break }
+      case 'tap': machine.send({ t: 'select', at: sky.pick(ev.x * innerWidth, ev.y * innerHeight, 26) }); break
+      case 'grab': machine.send({ t: 'grab', by: 'hand' }); break
+      case 'turn': machine.send({ t: 'turn', by: 'hand', dx: ev.dx, dy: ev.dy }); break
+      case 'zoom': machine.send({ t: 'zoom', by: 'hand', f: ev.f }); break
+      case 'fourth': machine.send({ t: 'fourth', by: 'hand', d: ev.d }); break
+      case 'pull': machine.send({ t: 'pull', by: 'hand', v: ev.v }); break
+      case 'release': machine.send({ t: 'release', by: 'hand', vx: ev.vx, vy: ev.vy }); break
+      case 'drop': machine.send({ t: 'drop', by: 'hand' }); break
+      case 'back': machine.send({ t: 'back' }); break
+    }
+  }
+  if (!r.cursor) cursor.hidden = true
+  else if (r.events.every(e => e.t !== 'point')) snapCursor(r, r.cursor.x * innerWidth, r.cursor.y * innerHeight, null)
+}
+function snapCursor(r: Reading, x: number, y: number, at: Target) {
+  const p = at ? sky.spot(at) : null
+  cursor.hidden = false
+  cursor.style.transform = `translate(${(p?.x ?? x).toFixed(1)}px,${(p?.y ?? y).toFixed(1)}px)`
+  cursor.className = `hand-cursor ${r.stage} ${r.mode}`
+  cursor.style.setProperty('--p', r.progress.toFixed(2))
+  cursor.dataset.label = at ? '' : r.stage === 'sensing' ? '识别中' : r.stage === 'active' ? '已生效' : ''
+}
+if (!document.body.contains(cursor)) document.body.append(cursor)
+bindInput(document.getElementById('sky') as HTMLCanvasElement, sky, machine, help)
+
+addEventListener('jarvis:modal', e => machine.send({ t: 'modal', on: !!(e as CustomEvent).detail }))
 
 const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px' }
 input.addEventListener('input', grow)
@@ -72,7 +171,7 @@ speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + 
 function insets() {
   const wide = innerWidth > 900, w = innerWidth > 1180 ? 384 : 330
   const left = wide ? (drawer.hidden ? 130 : w + 140) : 0, right = wide && !talk.hidden ? w + 40 : 0, bottom = wide || talk.hidden ? 0 : innerHeight * 0.5
-  sky.setInset(left, right, bottom); hud.layout(left, right, bottom)
+  sky.setInset(left, right, bottom)
 }
 addEventListener('resize', insets)
 
@@ -83,6 +182,7 @@ async function boot() {
   const p = s.personas.find(x => x.id === s.active)
   if (!p) return welcome()
   ctx.pid = p.id; ctx.persona = p; ctx.jobs = []; stale = false
+  machine.send({ t: 'reset' })
   document.documentElement.style.setProperty('--hue', String(p.hue))
   app.replaceChildren(...shell)
   talk.hidden = false; insets()
@@ -104,7 +204,7 @@ async function refresh() {
   const y = (t: number | null) => t ? new Date(t * 1000).getFullYear() : ''
   facts.textContent = st.chunks ? `${num(st.chunks)} 段记忆${st.first ? `，${y(st.first)} 至 ${y(st.last)}` : ''}` : '还没有记忆'
   sky.load(at, ctx.persona.hue)
-  hud.months(st.months); hud.set({ 记忆: `${num(st.chunks)} 段`, 人物: `${num(ctx.stats.people)} 位` })
+  sky.months(st.months); hud.set({ 记忆: `${num(st.chunks)} 段`, 人物: `${num(ctx.stats.people)} 位` })
 }
 
 async function poll() {
@@ -130,7 +230,7 @@ async function poll() {
 
 function welcome() {
   ctx.pid = ''; clearTimeout(pollTimer)
-  sky.load({ total: 0, clusters: [], edges: [], points: [] }, 190); sky.setInset(0, 0, 0); hud.months([]); hud.clear(); hud.layout(0, 0, 0)
+  sky.load({ total: 0, clusters: [], edges: [], points: [] }, 190); sky.setInset(0, 0, 0); hud.clear()
   const name = h('input', { maxlength: 60, autocomplete: 'off' }), bio = h('textarea', { rows: 3, maxlength: 2000 })
   app.replaceChildren(h('main', { class: 'welcome' },
     h('h1', {}, '把你的记忆交给 JARVIS'),
@@ -159,22 +259,32 @@ function switcher() {
 
 // ---------------------------------------------------------------- drawer
 function show(k: string, arg?: string) {
+  panelArg = arg
+  machine.send({ t: 'panel', key: k })
+}
+function hide() { machine.send({ t: 'panel', key: '' }) }
+function renderDrawer(k: string) {
   const my = ++panelTurn, [name, fn] = PANELS[k]
-  panel = k; drawer.hidden = false; drawerTitle.textContent = name; drawerBody.replaceChildren(); drawerBody.scrollTop = 0
+  drawer.hidden = false; drawerTitle.textContent = name; drawerBody.replaceChildren(); drawerBody.scrollTop = 0
   nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)))
-  insets()
   const box = h('div', { class: 'panel' })
   drawerBody.append(box)
-  Promise.resolve(fn(ctx, box, () => my === panelTurn, arg)).catch(oops)
+  Promise.resolve(fn(ctx, box, () => my === panelTurn, panelArg)).catch(oops)
+  panelArg = undefined
 }
-function hide() {
-  if (panel) sky.highlight(null)
-  panelTurn++; panel = ''; drawer.hidden = true
+function closeDrawer() {
+  sky.highlight(null)
+  panelTurn++; drawer.hidden = true
   document.documentElement.style.setProperty('--hue', String(ctx.persona?.hue ?? 190))
   nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'))
-  insets()
 }
-addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !document.querySelector('dialog[open]')) hide() })
+
+function help() {
+  modal('操作方式', h('div', { class: 'help' },
+    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点弦面拆解或复位，点记忆查看，点左上方岛名筛选。'),
+    h('p', {}, '键盘：方向键转动，+ / − 缩放，E 拆解或复位，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
+    h('p', {}, '手势：食指指向移动光标，指向短捏选中，捏合拖动旋转，双手捏合拉开缩放，双掌张开拉合拆解或复位，握拳转动第四维，张开手掌停住返回。')))
+}
 
 // ---------------------------------------------------------------- memories
 async function openMemory(id: number) {
@@ -188,12 +298,15 @@ async function openMemory(id: number) {
       h('p', { class: 'fulltext' }, m.text))
   } catch (e) { oops(e as Error) }
 }
-sky.onpick = id => { tip.hidden = true; void openMemory(id) }
-sky.oncluster = c => sky.highlight(sky.cluster(c))
+sky.onlabel = t => machine.send({ t: 'select', at: t })
+sky.onlit = on => machine.send({ t: 'lit', on })
+sky.onready = () => machine.send({ t: 'ready' })
 let tipId: number | null = null
-sky.onhover = (id, x, y) => {
+function tooltip(t: Target) {
+  const id = t?.kind === 'memory' ? t.id : null
   if (id === null || !ctx.pid) { tipId = null; tip.hidden = true; return }
-  tip.style.transform = `translate(${Math.min(x + 14, innerWidth - 280)}px,${Math.min(y + 14, innerHeight - 110)}px)`
+  const spot = sky.spot(t)
+  if (spot) tip.style.transform = `translate(${Math.min(spot.x + 14, innerWidth - 280)}px,${Math.min(spot.y + 14, innerHeight - 110)}px)`
   if (id === tipId) return
   tipId = id; tip.hidden = true
   setTimeout(async () => {
@@ -211,7 +324,7 @@ function cited(text: string, ids: number[]): Node[] {
   text = text.replace(/\*\*/g, '')
   for (const m of text.matchAll(/\s?\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g)) {
     out.push(document.createTextNode(text.slice(at, m.index)))
-    for (const n of m[1].split(/\D+/).map(Number)) if (ids[n - 1] !== undefined) out.push(h('button', { type: 'button', class: 'cite', 'aria-label': `查看依据 ${n}`, onclick: () => { sky.highlight(ids); void openMemory(ids[n - 1]) } }, n))
+    for (const n of m[1].split(/\D+/).map(Number)) if (ids[n - 1] !== undefined) out.push(h('button', { type: 'button', class: 'cite', 'aria-label': `查看依据 ${n}`, onclick: () => { sky.highlight(ids, true); void openMemory(ids[n - 1]) } }, n))
     at = m.index + m[0].length
   }
   out.push(document.createTextNode(text.slice(at)))
@@ -256,7 +369,7 @@ async function ask(raw: string) {
   const body = h('div', { class: 'answer' }), status = h('p', { class: 'hint' }, '正在翻找记忆'), out = bubble('assistant', body, status)
   log.querySelector('.intro')?.remove()
   log.append(bubble('user', text), out)
-  input.value = ''; grow(); send.textContent = '停止'; bottom(); energy(0.35)
+  input.value = ''; grow(); send.textContent = '停止'; bottom(); stageVoice('think'); energy(0.35)
   let full = '', ids: number[] = [], saved = false, drawn = 0
   const draw = () => {
     drawn = 0
@@ -269,7 +382,7 @@ async function ask(raw: string) {
       if (ev === 'recall') {
         ids = d.hits.map((x: Memory) => x.id)
         status.textContent = ids.length ? `想起 ${ids.length} 段记忆，用时 ${Math.round(d.ms)} 毫秒` : '没有找到相关记忆'
-        sky.highlight(ids); hud.set({ 检索: `${ids.length} 段 / ${Math.round(d.ms)} ms` })
+        sky.highlight(ids, true); hud.set({ 检索: `${ids.length} 段 / ${Math.round(d.ms)} ms` }); if (ids.length) stageVoice(aloud ? 'speak' : 'think')
       } else if (ev === 'token') {
         full += d
         if (aloud) speaker.push(d)
@@ -284,7 +397,7 @@ async function ask(raw: string) {
     out.append(h('p', { class: 'warn' }, (e as Error).name === 'AbortError' ? '已停止，这次回答没有存进对话记录' : (e as Error).message))
   }
   cancelAnimationFrame(drawn); draw()
-  if (answering === my) { answering = null; send.textContent = '发送'; energy(0) }
+  if (answering === my) { answering = null; send.textContent = '发送'; stageVoice('idle'); energy(0) }
   if (saved && pid === ctx.pid) await refresh().catch(oops)
 }
 
@@ -293,12 +406,13 @@ async function listen() {
   speaker.stop(); mic.disabled = true
   try {
     rec = await record(v => { mic.style.setProperty('--level', String(v)); energy(v) })
+    stageVoice('listen')
     mic.disabled = false; mic.classList.add('live'); mic.textContent = '说完了'
     void rec.ended.then(() => { mic.disabled = true; mic.classList.remove('live'); mic.textContent = '转写中' })
     const t = await rec.text
     if (t) { if (answering) { input.value = t; grow() } else void ask(t) } else toast('没有听到人声')
   } catch (e) { oops(e as Error) }
-  rec = null; mic.disabled = false; mic.classList.remove('live'); mic.textContent = '说话'
+  rec = null; mic.disabled = false; mic.classList.remove('live'); mic.textContent = '说话'; stageVoice('idle'); energy(0)
 }
 
 // ---------------------------------------------------------------- files
@@ -322,11 +436,10 @@ addEventListener('drop', e => {
   const items = [...e.dataTransfer!.items].filter(i => i.kind === 'file')
   const files = items.filter(i => !i.webkitGetAsEntry()?.isDirectory).map(i => i.getAsFile()!).filter(Boolean)
   if (files.length < items.length) toast('文件夹请用「导入文件夹」填写路径', true)
-  if (panel !== 'feed') show('feed')
+  if (machine.state.panel !== 'feed') show('feed')
   void upload(files)
 })
 
-hud.intro()
 boot().catch(e => {
   app.replaceChildren(h('main', { class: 'welcome' }, h('h1', {}, 'JARVIS 没有启动成功'), h('p', {}, e.message), h('button', { type: 'button', onclick: () => location.reload() }, '重试')))
 })

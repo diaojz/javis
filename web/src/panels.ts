@@ -1,12 +1,12 @@
 import { del, get, patch, post, raw, KIND } from './api'
 import type { Claim, Distill, Doc, Interview, Job, Memory, Persona, Person, Portrait, Settings, Stats, System } from './api'
 import { act, clock, day, h, modal, num, size, toast } from './dom'
-import type { Galaxy } from './galaxy'
+import type { Stage } from './stage'
 import { record } from './voice'
 import type { Recording } from './voice'
 
 export interface Ctx {
-  sys: System; pid: string; persona: Persona; stats: Stats; jobs: Job[]; sky: Galaxy
+  sys: System; pid: string; persona: Persona; stats: Stats; jobs: Job[]; sky: Stage
   open(id: number): void
   show(panel: string, arg?: string): void
   upload(files: File[]): Promise<void>

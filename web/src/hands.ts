@@ -1,17 +1,22 @@
 import type { HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision'
-import type { Galaxy } from './galaxy'
+import { Recognizer } from './gesture'
+import type { Reading } from './gesture'
 
-const dist = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y)
+const LABEL: Record<string, string> = { point: '指向', pinch: '捏合', turn: '旋转', zoom: '缩放', pull: '拆解 / 复位', fourth: '第四维', back: '返回' }
 
-/** Pinch to turn, two pinches to zoom, fist to turn the fourth dimension. Frames stay in this page. */
+/** Camera and hand model only. Frames stay in this page; landmarks go to the Recognizer, results to the page. */
 export class Hands {
   private model: HandLandmarker | null = null
   private cam: MediaStream | null = null
   private raf = 0
-  private prev: { mode: string; x: number; y: number; d: number } | null = null
-  constructor(private video: HTMLVideoElement, private sky: Galaxy, private onstate: (s: string) => void) {}
+  private recognizer = new Recognizer()
+  private speaking = ''
+
+  constructor(private video: HTMLVideoElement, private onreading: (r: Reading) => void, private onstate: (s: string) => void) {}
 
   get on() { return !!this.cam }
+  set open(v: boolean) { this.recognizer.open = v }
+  cancel() { this.recognizer.cancel() }
 
   async start() {
     try { this.cam = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } }) }
@@ -19,13 +24,15 @@ export class Hands {
     try {
       if (!this.model) {
         const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision')
-        this.model = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks('/mp'), {
-          baseOptions: { modelAssetPath: '/mp/hand_landmarker.task', delegate: 'GPU' }, runningMode: 'VIDEO', numHands: 2,
+        const base = import.meta.env.BASE_URL + 'mp'
+        this.model = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base), {
+          baseOptions: { modelAssetPath: `${base}/hand_landmarker.task`, delegate: 'GPU' }, runningMode: 'VIDEO', numHands: 2,
         })
       }
       this.video.srcObject = this.cam
       await this.video.play()
     } catch (e) { this.stop(); throw new Error('手势模型启动失败：' + (e as Error).message) }
+    this.recognizer.reset()
     this.onstate('把手放到镜头前')
     let seen = -1
     const loop = () => {
@@ -33,7 +40,12 @@ export class Hands {
       this.raf = requestAnimationFrame(loop)
       if (this.video.currentTime === seen || this.video.readyState < 2) return
       seen = this.video.currentTime
-      this.read(this.model!.detectForVideo(this.video, performance.now()).landmarks)
+      const now = performance.now()
+      const res = this.model!.detectForVideo(this.video, now)
+      const aspect = this.video.videoWidth && this.video.videoHeight ? this.video.videoWidth / this.video.videoHeight : 4 / 3
+      const r = this.recognizer.read(now, res.landmarks.map(l => l.map((p: NormalizedLandmark) => ({ x: p.x, y: p.y, z: p.z }))), aspect)
+      this.onreading(r)
+      this.say(r)
     }
     loop()
   }
@@ -41,25 +53,17 @@ export class Hands {
   stop() {
     cancelAnimationFrame(this.raf)
     this.cam?.getTracks().forEach(t => t.stop())
-    this.cam = null; this.prev = null; this.video.srcObject = null
+    this.cam = null; this.video.srcObject = null; this.speaking = ''
   }
 
-  private read(hands: NormalizedLandmark[][]) {
-    const palm = (l: NormalizedLandmark[]) => dist(l[0], l[9]) || 1e-3
-    const pinch = hands.filter(l => dist(l[4], l[8]) / palm(l) < 0.32)
-    const fist = hands.find(l => [8, 12, 16, 20].every(i => dist(l[i], l[0]) < dist(l[i - 2], l[0])))
-    let now: typeof this.prev = null
-    if (pinch.length === 2) now = { mode: 'zoom', x: 0, y: 0, d: dist(pinch[0][8], pinch[1][8]) }
-    else if (fist) now = { mode: 'fourth', x: fist[9].x, y: fist[9].y, d: 0 }
-    else if (pinch.length) now = { mode: 'turn', x: pinch[0][8].x, y: pinch[0][8].y, d: 0 }
-    const p = this.prev
-    if (now && p && p.mode === now.mode) {
-      const dx = p.x - now.x, dy = now.y - p.y       // the camera image is mirrored
-      if (now.mode === 'zoom') this.sky.zoom(Math.min(1.15, Math.max(0.87, p.d / Math.max(now.d, 0.02))))
-      else if (now.mode === 'turn') this.sky.nudge(dx * 0.9, dy * 0.9)
-      else this.sky.nudge(0, 0, dx * 0.9)
-    }
-    this.prev = now
-    this.onstate(now ? { zoom: '缩放', turn: '旋转', fourth: '转动第四维' }[now.mode]! : hands.length ? '捏合旋转，双手捏合缩放，握拳转第四维' : '把手放到镜头前')
+  /** Three-state feedback: sensing (recognising), active (acting), lost (hand gone, holding still for a moment). */
+  private say(r: Reading) {
+    let s: string
+    if (!r.hands.length) s = '把手放到镜头前；食指指向操作，捏合拖动旋转，双掌拉合拆解'
+    else if (r.stage === 'lost') s = '没看到手，保持一下…'
+    else if (r.mode === 'none') s = '看到了手'
+    else if (r.stage === 'sensing') s = `识别中：${LABEL[r.mode] ?? r.mode}`
+    else s = `已生效：${LABEL[r.mode] ?? r.mode}`
+    if (s !== this.speaking) { this.speaking = s; this.onstate(s) }
   }
 }
