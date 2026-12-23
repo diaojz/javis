@@ -130,7 +130,7 @@ if (import.meta.env.DEV) (window as unknown as { __hands: Hands }).__hands = han
 const oops = (e: Error) => toast(e.message, true)
 
 function onReading(r: Reading) {
-  sky.setHands(r)
+  if (r.hands.length) sky.wake()
   for (const ev of r.events) {
     switch (ev.t) {
       case 'point': {

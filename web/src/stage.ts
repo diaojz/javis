@@ -4,7 +4,6 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import type { Atlas } from './api'
-import type { Reading } from './gesture'
 import type { Target } from './machine'
 import type { Want } from './bonds'
 import { GROUND, HEART } from './glsl'
@@ -17,9 +16,8 @@ import type { Voice } from './tree'
 export interface Part { key: string; name: string }
 interface Label { el: HTMLElement; w: number; on: boolean; since: number }
 const PITCH = 0.13, DIST = 7.0, LOOK = new THREE.Vector3(0, 0.12, 0), LOW = -0.12, HIGH = 1.2
-const BONES = [0, 1, 1, 2, 2, 3, 3, 4, 0, 5, 5, 6, 6, 7, 7, 8, 5, 9, 9, 10, 10, 11, 11, 12, 9, 13, 13, 14, 14, 15, 15, 16, 13, 17, 17, 18, 18, 19, 19, 20, 0, 17]
 
-/** The one 3D scene: camera, tree, hand cursor, picking and labels. It obeys; decisions live in the state machine. */
+/** The one 3D scene: camera, tree, picking and labels. It obeys; decisions live in the state machine. */
 export class Stage {
   /** Whether some memories are lit now. */
   onlit: (on: boolean) => void = () => {}
@@ -66,7 +64,6 @@ export class Stage {
   private hover: Target = null
   private ring: THREE.Mesh
   private sky: THREE.Mesh
-  private hand = { lines: new THREE.LineSegments(), dots: new THREE.Points(), a: new Spring(0, 12), last: null as Reading | null }
   private tween: { u: { value: number }; from: number; to: number; t: number; d: number; ease: (k: number) => number }[] = []
   private v = new THREE.Vector3()
 
@@ -81,7 +78,7 @@ export class Stage {
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv*2.0-1.0; vec4 m=modelViewMatrix*vec4(0.0,0.0,0.0,1.0); m.xy+=position.xy*0.034*-m.z*0.62; gl_Position=projectionMatrix*m; }',
       fragmentShader: 'uniform float uA; uniform vec3 uC; varying vec2 vUv; void main(){ float d=length(vUv), w=fwidth(d); float r=smoothstep(w*1.6,0.0,abs(d-0.82)-w*0.5); gl_FragColor=vec4(mix(uC,vec3(1.0),0.5)*r*uA,1.0); }' }))
     this.ring.frustumCulled = false; this.ring.renderOrder = 8
-    this.scene.add(this.ring, this.buildHand())
+    this.scene.add(this.ring)
     const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: LEVELS[this.pace.level].samples })
     this.composer = new EffectComposer(this.gl, target)
     this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0, 0.7, 0.5)
@@ -189,6 +186,8 @@ export class Stage {
   }
   /** Jump past the rest of the opening, quickly but not abruptly. */
   skip() { this.hurry = 5; this.near.w = 8; this.pace.poke() }
+  /** A hand is in view: stay at the full frame rate. */
+  wake() { this.pace.poke(1200) }
   /** Parallax: the view leans a little with the pointer. x, y in -1..1. */
   peek(x: number, y: number) { this.pace.poke(1800); if (!this.calm) { this.lean.x.to = x; this.lean.y.to = y } }
   setInset(left: number, right: number, bottom: number, top = 0) { this.inset = { left, right, bottom, top }; this.resize() }
@@ -256,36 +255,6 @@ export class Stage {
     this.canvas.classList.toggle('aim', !!t)
   }
 
-  // ---------------------------------------------------------------- hand cursor
-  private buildHand() {
-    const g = new THREE.BufferGeometry(), d = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BONES.length * 2 * 3), 3)); d.setAttribute('position', new THREE.BufferAttribute(new Float32Array(42 * 3), 3))
-    const o = { transparent: true, depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }
-    this.hand.lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial(o)); this.hand.dots = new THREE.Points(d, new THREE.PointsMaterial({ ...o, size: 0.018, sizeAttenuation: true }))
-    this.hand.lines.frustumCulled = this.hand.dots.frustumCulled = false; this.hand.lines.renderOrder = this.hand.dots.renderOrder = 9
-    const box = new THREE.Group(); box.add(this.hand.lines, this.hand.dots); box.name = 'hand'
-    return box
-  }
-  /** Show what the camera sees. null hides it. */
-  setHands(r: Reading | null) { if (r?.hands.length) this.pace.poke(1200); this.hand.last = r?.hands.length ? r : this.hand.last; this.hand.a.to = r?.hands.length ? (r.stage === 'lost' ? 0.25 : r.stage === 'active' ? 1 : 0.55) : 0 }
-  private bones = new Float32Array(42 * 3)
-  private drawHand(dt: number) {
-    const { lines, dots, a, last } = this.hand, o = a.step(dt)
-    lines.visible = dots.visible = o > 0.01 && !!last
-    if (!lines.visible || !last) return
-    const D = 3.2, hh = Math.tan(this.cam.fov * Math.PI / 360) * D, e = 0.15, p = lines.geometry.attributes.position as THREE.BufferAttribute, q = dots.geometry.attributes.position as THREE.BufferAttribute
-    // View offset moves the picture, so undo it here: the hand belongs to the screen, not to the scene's centre.
-    const ox = this.cam.view ? this.cam.view.offsetX / innerWidth * 2 : 0, oy = this.cam.view ? this.cam.view.offsetY / innerHeight * 2 : 0
-    const put = (l: { x: number; y: number; z?: number }) => this.v.set((((1 - l.x) - e) / (1 - 2 * e) * 2 - 1 + ox) * hh * this.cam.aspect, (1 - (l.y - e) / (1 - 2 * e) * 2 - oy) * hh, -D - (l.z ?? 0) * 1.4).applyMatrix4(this.cam.matrixWorld)
-    // The camera sees thirty hands a second, the screen shows sixty: glide between them.
-    const c = this.bones, near = 1 - Math.exp(-dt * 30), at = (j: number) => ({ x: c[j * 3], y: c[j * 3 + 1], z: c[j * 3 + 2] })
-    last.hands.forEach((h, s) => h.forEach((l, k) => { const j = (s * 21 + k) * 3, f = Math.abs(c[j] - l.x) > 0.25 || a.x < 0.05 ? 1 : near; c[j] += (l.x - c[j]) * f; c[j + 1] += (l.y - c[j + 1]) * f; c[j + 2] += ((l.z ?? 0) - c[j + 2]) * f }))
-    let n = 0, m = 0
-    for (let s = 0; s < last.hands.length; s++) { for (const b of BONES) { put(at(s * 21 + b)); p.setXYZ(n++, this.v.x, this.v.y, this.v.z) } for (let k = 0; k < 21; k++) { put(at(s * 21 + k)); q.setXYZ(m++, this.v.x, this.v.y, this.v.z) } }
-    lines.geometry.setDrawRange(0, n); dots.geometry.setDrawRange(0, m); p.needsUpdate = q.needsUpdate = true
-    for (const o2 of [lines, dots]) { const mat = o2.material as THREE.LineBasicMaterial; mat.opacity = o * (o2 === lines ? 0.6 : 0.95); mat.color.copy(last.stage === 'active' ? WARM : this.tree.u.uHue.value) }
-  }
-
   // ---------------------------------------------------------------- frame
   private ease(u: { value: number }, to: number, d: number, ease = (k: number) => 1 - (1 - k) ** 3) {
     this.tween = this.tween.filter(t => t.u !== u)
@@ -350,7 +319,6 @@ export class Stage {
     if (i !== undefined) this.tree.at(i, this.ring.position)
     spot.value += ((i !== undefined ? 1 : 0) - spot.value) * Math.min(1, dt * 16)
     this.ring.visible = spot.value > 0.01
-    this.drawHand(dt)
     this.bloom.strength = this.glow.step(dt); this.bloom.enabled = this.bloom.strength > 0.01
     this.pace.begin(); this.composer.render(dt); this.pace.end()
     this.place(now)
@@ -434,7 +402,6 @@ export class Stage {
     }
   }
 }
-const WARM = new THREE.Color(1, 0.55, 0.4)
 
 /** Night around the tree: a glow at the horizon, and very faint, very far trees of light. */
 function dome(uniforms: Tree['u']) {

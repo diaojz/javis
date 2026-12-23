@@ -61,7 +61,7 @@
 | 1€ 滤波：慢时压抖动，快时减延迟。先把 `beta` 设 0，调低 `mincutoff` 直到静止不抖，再加大 `beta` 直到快速移动不拖 ○ [原论文](https://direction.bordeaux.inria.fr/~roussel/publications/2012-CHI-one-euro-filter.pdf)、[作者说明](https://github.com/casiez/OneEuroFilterArduino) | 每个关键点用真实时间戳滤波。`beta` 与坐标单位有关，论文的 0.007 不能直接用于 0～1 坐标，要重新调 |
 | 捏合动作会把指针带偏，应在捏合完成前稳住指针 ○ [Meta 手势设计](https://developers.meta.com/vr/design/hands-ui-best-practices/) | 开始收拢时锁定当前目标，选中的是锁定目标，不是捏合瞬间的位置 |
 | 丢失追踪时捏合会被强制释放，被抓物体怎么办要事先设计 ○ [Meta 最佳实践](https://developers.meta.com/horizon/design/hands-best-practices/) | 200 ms 内冻结；超时按「松手但不带惯性」处理，**不触发选中** |
-| 在接近、聚焦、触发三个阶段都给反馈；手靠近识别边缘时淡出 ○ [Ultraleap 设计原则](https://docs.ultraleap.com/xr-guidelines/Getting%20started/design-principles.html) | 光标环随捏合程度收紧；手靠近画面边缘时骨架变淡，提前提示将要丢失 |
+| 在接近、聚焦、触发三个阶段都给反馈；手靠近识别边缘时淡出 ○ [Ultraleap 设计原则](https://docs.ultraleap.com/xr-guidelines/Getting%20started/design-principles.html) | 光标环显示识别进度，丢失时变虚线；不画虚拟的手，使用者在摄像头小窗里看自己的手 |
 
 捏合阈值没有找到公开推荐值。起始值（自定，按手掌长度归一）：进入 0.28，退出 0.40；用回放序列和真人测试再调。
 
