@@ -67,6 +67,7 @@ export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Mach
       case 'Minus': case 'NumpadSubtract': machine.send({ t: 'zoom', by: 'key', f: 1.14 }); break
       case 'KeyE': machine.send({ t: 'toggle' }); break
       case 'Comma': case 'Period': machine.send({ t: 'cycle', by: e.code === 'Period' ? 1 : -1 }); break
+      case 'KeyP': machine.send({ t: 'depart', by: 'key' }); break
       case 'KeyH': machine.send({ t: 'overview' }); break
       case 'BracketLeft': case 'BracketRight': {
         const h = machine.state.hover, id = stage.neighbour(h?.kind === 'memory' ? h.id : null, e.code === 'BracketRight' ? 1 : -1)

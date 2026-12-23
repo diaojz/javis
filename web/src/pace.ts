@@ -1,11 +1,11 @@
 export type Quality = 'max' | 'even'
-/** From best to cheapest: pixels, glow, edge samples, share of decoration. The glow fades before it is switched off, so a step cannot be seen as a jump. */
+/** From best to cheapest: pixels, glow, edge samples, share of decoration, pixels of the planet. The glow fades before it is switched off, so a step cannot be seen as a jump. */
 export const LEVELS = [
-  { dpr: 2, bloom: 0.5, samples: 4, density: 1 },
-  { dpr: 1.6, bloom: 0.5, samples: 4, density: 0.85 },
-  { dpr: 1.3, bloom: 0.45, samples: 2, density: 0.6 },
-  { dpr: 1, bloom: 0.4, samples: 2, density: 0.35 },
-  { dpr: 1, bloom: 0, samples: 0, density: 0.15 },
+  { dpr: 2, bloom: 0.5, samples: 4, density: 1, planet: 1.3e6 },
+  { dpr: 1.6, bloom: 0.5, samples: 4, density: 0.85, planet: 1.0e6 },
+  { dpr: 1.3, bloom: 0.45, samples: 2, density: 0.6, planet: 0.7e6 },
+  { dpr: 1, bloom: 0.4, samples: 2, density: 0.35, planet: 0.45e6 },
+  { dpr: 1, bloom: 0, samples: 0, density: 0.15, planet: 0.25e6 },
 ]
 const FIRST: Record<Quality, number> = { max: 0, even: 2 }
 

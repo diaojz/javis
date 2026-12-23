@@ -25,10 +25,26 @@ test('closing a panel clears its highlight, but a highlight without a panel is i
   assert.deepEqual(names(step(lit, { t: 'back' })[1]), ['dark'])
 })
 
-test('any touch during the opening only skips it', () => {
+test('on the way a click goes on, back and overview go straight to the tree, and nothing can be chosen', () => {
   const [s, fx] = step(START, { t: 'select', at: { kind: 'memory', id: 3 } })
-  assert.equal(s.intro, false)
-  assert.deepEqual(names(fx), ['skip'])
+  assert.deepEqual([s, names(fx)], [START, ['onward']])
+  for (const t of ['back', 'overview'] as const) assert.deepEqual([step(START, { t })[0].away, names(step(START, { t })[1])], [true, ['skip']])
+  assert.deepEqual(step(START, { t: 'hover', at: { kind: 'memory', id: 3 } }), [START, []])
+  assert.deepEqual(step(START, { t: 'zoom', by: 'mouse', f: 0.9 }), [START, [{ do: 'zoom', f: 0.9 }]])
+  assert.equal(step(START, { t: 'ready' })[0].away, false)
+})
+
+test('pulling away from the tree keeps the hold; an open panel stops a pull but not a request', () => {
+  const [held] = run(home, { t: 'toggle' }, { t: 'grab', by: 'hand' })
+  const [s, fx] = step(held, { t: 'depart' })
+  assert.deepEqual([s.away, s.open, s.owner], [true, false, 'hand'])
+  assert.deepEqual(fx.at(-1), { do: 'depart', all: false })
+  const panel = { ...home, panel: 'timeline' }
+  assert.deepEqual(step(panel, { t: 'depart' }), [panel, []])
+  const [up, all] = step(panel, { t: 'depart', by: 'ui' })
+  assert.deepEqual([up.panel, up.away, all.at(-1)], ['', true, { do: 'depart', all: true }])
+  assert.ok(names(all).includes('hide'))
+  assert.deepEqual(step(START, { t: 'depart', by: 'key' }), [START, []])
 })
 
 test('parts cannot be hovered or selected while the heart is closed', () => {

@@ -226,6 +226,22 @@ dialog::backdrop { background: hsl(var(--hue) 40% 3% / .6); }
 .tip.locked { border-color: var(--gold); }
 .tip b { display: block; margin-top: 6px; color: var(--gold); font-weight: 600; }
 
+/* On the way from the planet to the tree nothing but the way matters. What is hidden cannot be reached with the keyboard either. */
+nav, .talk, .talk-tab, .forms, .find, .face, #hud, .demo-note, .top > div:first-child { transition: opacity .7s, visibility .7s; }
+.away :is(nav, .talk, .talk-tab, .forms, .face, .find, .demo-note), .away #hud { opacity: 0; visibility: hidden; }
+.away.away::before { opacity: 0; }
+.away .top { text-shadow: 0 0 10px rgb(1 4 8 / .95), 0 0 3px rgb(1 4 8 / .9); }
+.away .top :is(.facts, .llm) { color: #e4edf1; text-shadow: inherit; }
+body::before { transition: opacity 1.2s; }
+.voyage { position: fixed; left: 50%; bottom: max(44px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; width: min(560px, calc(100vw - 40px)); text-align: center; text-shadow: 0 0 14px rgb(1 4 8 / .9), 0 0 4px rgb(1 4 8 / .8); opacity: 0; visibility: hidden; transition: opacity .5s, visibility .5s; }
+.away .voyage.still { opacity: 1; visibility: visible; transition: opacity .9s .25s, visibility .9s .25s; }
+.voyage h1 { font-size: 30px; font-weight: 500; line-height: 1.3; }
+.voyage.shore h1 { display: none; }
+.voyage p { margin: 4px 0 16px; }
+.voyage .row { justify-content: center; }
+.voyage .row button { text-shadow: none; }
+.voyage .ghost { background: rgb(3 8 13 / .5); }
+
 /* AI search */
 .ask { display: flex; gap: 8px; }
 .ask input { flex: 1; min-width: 0; }
@@ -293,6 +309,7 @@ dialog.holo::before { content: ''; position: absolute; left: 0; right: 0; top: 0
   .talk-tab { right: 14px; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); transform: none; background: hsl(var(--hue) 28% 5% / .72); }
   .drawer { left: 14px; right: 14px; bottom: 16px; top: 172px; width: auto; transform: none; background: hsl(var(--hue) 22% 8%); }
   #hud dl { display: none; }
+  .hands-on .voyage { bottom: 24px; }
   .demo-note { bottom: auto; top: 164px; left: 12px; transform: none; }
   .cam { left: auto; right: 14px; bottom: 52%; transform: none; width: 120px; }
 }

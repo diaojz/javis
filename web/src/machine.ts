@@ -10,7 +10,8 @@ export type Target =
   | null
 
 export interface State {
-  intro: boolean
+  /** Not at the tree: in orbit, on the way down, or at the shore. */
+  away: boolean
   /** The heart has opened into its functions, or is on its way there. */
   open: boolean
   panel: string
@@ -25,10 +26,11 @@ export interface State {
   /** Whoever is dragging right now. Nobody else can move the scene meanwhile. */
   owner: Source | null
 }
-export const START: State = { intro: true, open: false, panel: '', modal: false, lit: false, moved: false, hover: null, pick: null, owner: null }
+export const START: State = { away: true, open: false, panel: '', modal: false, lit: false, moved: false, hover: null, pick: null, owner: null }
 
 export type Action =
-  | { t: 'ready' }                                        // the opening has finished by itself
+  | { t: 'ready' }                                        // we have arrived at the tree
+  | { t: 'depart'; by?: Source }                          // back to the planet: pulled away from the tree, or ('ui', 'key') asked for
   | { t: 'hover'; at: Target }
   | { t: 'select'; at: Target; by?: Source }
   | { t: 'toggle' }                                       // open or close the heart
@@ -48,6 +50,8 @@ export type Action =
 
 export type Effect =
   | { do: 'skip' }
+  | { do: 'onward' }
+  | { do: 'depart'; all: boolean }
   | { do: 'explode'; to: 0 | 1 }
   | { do: 'show'; key: string }
   | { do: 'hide' }
@@ -70,20 +74,20 @@ export const same = (a: Target, b: Target) => a === b || (!!a && !!b && a.kind =
   && (a as { id?: number }).id === (b as { id?: number }).id && (a as { c?: number }).c === (b as { c?: number }).c && (a as { key?: string }).key === (b as { key?: string }).key)
 
 /** What "back" would do now. Also drives the hint next to the back button. */
-export function layer(s: State): 'intro' | 'modal' | 'panel' | 'pick' | 'open' | 'lit' | 'moved' | null {
-  return s.intro ? 'intro' : s.modal ? 'modal' : s.panel ? 'panel' : s.pick !== null ? 'pick' : s.open ? 'open' : s.lit ? 'lit' : s.moved ? 'moved' : null
+export function layer(s: State): 'away' | 'modal' | 'panel' | 'pick' | 'open' | 'lit' | 'moved' | null {
+  return s.modal ? 'modal' : s.panel ? 'panel' : s.away ? 'away' : s.pick !== null ? 'pick' : s.open ? 'open' : s.lit ? 'lit' : s.moved ? 'moved' : null
 }
 
 export function step(s: State, a: Action): [State, Effect[]] {
   const none: [State, Effect[]] = [s, []]
   switch (a.t) {
-    case 'ready': return s.intro ? [{ ...s, intro: false }, []] : none
-    case 'reset': return [{ ...START, intro: s.intro }, [{ do: 'explode', to: 0 }, { do: 'home' }, { do: 'hover', at: null }]]
-    case 'panel': return s.panel === a.key ? none : [{ ...s, panel: a.key, lit: a.key ? s.lit : false }, []]
+    case 'ready': return s.away ? [{ ...s, away: false }, []] : none
+    case 'reset': return [{ ...START, away: s.away }, [{ do: 'explode', to: 0 }, { do: 'home' }, { do: 'hover', at: null }]]
+    case 'panel': return s.panel === a.key ? none : [{ ...s, panel: a.key, lit: a.key ? s.lit : false }, s.away && a.key ? [{ do: 'skip' }] : []]
     case 'modal': return s.modal === a.on ? none : [{ ...s, modal: a.on, hover: null, pick: a.on ? s.pick : null }, [{ do: 'hover', at: null }]]
     case 'lit': return s.lit === a.on ? none : [{ ...s, lit: a.on }, []]
     case 'back': switch (layer(s)) {
-      case 'intro': return [{ ...s, intro: false }, [{ do: 'skip' }]]
+      case 'away': return [s, [{ do: 'skip' }]]
       case 'modal': return [{ ...s, modal: false, pick: null }, [{ do: 'close' }, { do: 'hover', at: null }]]
       case 'panel': return [{ ...s, panel: '', lit: false }, [{ do: 'hide' }, { do: 'dark' }]]
       case 'pick': return [{ ...s, pick: null, hover: null }, [{ do: 'hover', at: null }]]
@@ -93,9 +97,14 @@ export function step(s: State, a: Action): [State, Effect[]] {
       default: return none
     }
   }
-  // Everything below touches the scene. A dialog covers it, and any touch during the opening just skips ahead.
-  if (s.intro) return a.t === 'select' || a.t === 'grab' || a.t === 'toggle' ? [{ ...s, intro: false }, [{ do: 'skip' }]] : none
+  // Everything below touches the scene. A dialog covers it.
   if (s.modal && a.t !== 'release' && a.t !== 'drop') return none
+  // On the way there is nothing to choose, only the way itself: a click goes on, dragging looks around, zooming travels.
+  if (s.away) switch (a.t) {
+    case 'select': case 'toggle': return s.owner ? none : [s, [{ do: 'onward' }]]
+    case 'overview': return [s, [{ do: 'skip' }]]
+    case 'hover': case 'cycle': case 'fourth': case 'depart': return none
+  }
   switch (a.t) {
     case 'hover': {
       // Parts only exist once the heart is open.
@@ -116,6 +125,12 @@ export function step(s: State, a: Action): [State, Effect[]] {
       }
       return [{ ...s, lit: true, moved: true, pick: null }, [{ do: 'island', c: at.c }]]
     }
+    case 'depart': {
+      const asked = a.by === 'ui' || a.by === 'key'
+      if (s.panel && !asked) return none
+      // Whoever pulls keeps hold: the same movement that left the tree goes on through the air.
+      return [{ ...START, away: true, owner: s.owner }, [...(s.panel ? [{ do: 'hide' } as Effect] : []), { do: 'explode', to: 0 }, { do: 'hover', at: null }, { do: 'dark' }, { do: 'depart', all: asked }]]
+    }
     case 'cycle': return s.owner || s.open ? none : [{ ...s, lit: true, moved: true, hover: null, pick: null }, [{ do: 'hover', at: null }, { do: 'cycle', by: a.by }]]
     case 'overview': return [{ ...s, open: false, owner: null, hover: null, pick: null, lit: false, moved: false }, [{ do: 'explode', to: 0 }, { do: 'hover', at: null }, { do: 'dark' }, { do: 'home' }]]
     case 'grab': {
@@ -133,9 +148,9 @@ export function step(s: State, a: Action): [State, Effect[]] {
   }
   if (s.owner && s.owner !== a.by) return none
   switch (a.t) {
-    case 'turn': return [{ ...s, moved: true }, [{ do: 'turn', dx: a.dx, dy: a.dy }]]
+    case 'turn': return [s.away ? s : { ...s, moved: true }, [{ do: 'turn', dx: a.dx, dy: a.dy }]]
     case 'fourth': return [{ ...s, moved: true }, [{ do: 'fourth', d: a.d }]]
-    case 'zoom': return [{ ...s, moved: true }, [{ do: 'zoom', f: a.f }]]
+    case 'zoom': return [s.away ? s : { ...s, moved: true }, [{ do: 'zoom', f: a.f }]]
   }
 }
 

@@ -1,0 +1,289 @@
+import * as THREE from 'three'
+import { f, GROUND } from './glsl'
+
+/** 澜栖: the world the tree stands on. Everything here is made up: a sea world with wine-dark forests and a thin ring.
+ *  One surface, one height function, from orbit down to the shore. Nothing is swapped on the way. */
+export const NAME = '澜栖'
+export const RADIUS = 2000, SEA = GROUND - 0.15
+const H = 15, CLOUD = 30, AROUND = 1024
+export const SUN = new THREE.Vector3(-0.40, -0.150, -0.90).normalize()
+const AXIS = new THREE.Vector3(0.20, 0.660, 0.724).normalize()
+const vec = (v: THREE.Vector3) => `vec3(${v.x.toFixed(5)},${v.y.toFixed(5)},${v.z.toFixed(5)})`
+
+/** Noise and terrain. q is measured from the place where the tree stands, so numbers stay small where the eye is close. */
+const LAND = /* glsl */`
+const float R=${f(RADIUS)}, SEA=${f(SEA)}, H=${f(H)}, HC=${f(CLOUD)};
+const vec3 SUN=${vec(SUN)}, AXIS=${vec(AXIS)};
+uniform highp sampler3D uNoise;
+float h3(ivec3 p){ uvec3 q=uvec3(p)*uvec3(1597334673u,3812015801u,2798796415u); uint n=(q.x^q.y^q.z)*1597334673u; n^=n>>15; n*=2246822519u; n^=n>>13; return float(n>>8)*(1.0/16777215.0); }
+/** Value in x, slope in yzw. */
+vec4 nd(vec3 p){ vec3 i=floor(p), w=p-i; ivec3 k=ivec3(i); vec3 u=w*w*w*(w*(w*6.0-15.0)+10.0), du=30.0*w*w*(w*(w-2.0)+1.0);
+  k&=63; vec4 A=texelFetch(uNoise,k,0), B=texelFetch(uNoise,ivec3(k.xy,(k.z+1)&63),0); float a=A.x, b=A.y, c=A.z, d=A.w, e=B.x, g=B.y, h=B.z, l=B.w;
+  float k1=b-a, k2=c-a, k3=e-a, k4=a-b-c+d, k5=a-c-e+h, k6=a-b-e+g, k7=-a+b+c-d+e-g-h+l;
+  return vec4(a+k1*u.x+k2*u.y+k3*u.z+k4*u.x*u.y+k5*u.y*u.z+k6*u.z*u.x+k7*u.x*u.y*u.z, du*vec3(k1+k4*u.y+k6*u.z+k7*u.y*u.z, k2+k5*u.z+k4*u.x+k7*u.z*u.x, k3+k6*u.x+k5*u.y+k7*u.x*u.y)); }
+float ns(vec3 p){ return nd(p).x; }
+const mat3 TURN=mat3(0.00,0.80,0.60,-0.80,0.36,-0.48,-0.60,-0.48,0.64);
+/** Height over the sea in x, slope in yzw. Details finer than the eye can see from here are left out: \`foot\` is the size of a pixel on the ground. */
+vec4 land(vec3 q, float foot){
+  float r=length(q);
+  vec3 w=q+vec3(ns(q/610.0+3.1),ns(q/610.0+17.7),ns(q/610.0+41.3))*260.0-130.0;
+  vec4 a=nd(w/980.0+vec3(5.3,1.7,9.2)), b=nd(TURN*w/430.0+7.7), c=nd(w/185.0+2.9);
+  float e=0.56*a.x+0.29*b.x+0.15*c.x-0.525, here=exp(-r*r/(430.0*430.0));
+  e=mix(e,0.018+0.06*(b.x-0.5),here*0.92);
+  float h=e*58.0, m=mix(smoothstep(-0.05,0.13,e),0.62,here*0.9);
+  vec3 g=(0.56*a.yzw/980.0+0.29*(b.yzw*TURN)/430.0+0.15*c.yzw/185.0)*58.0*(1.0-here*0.8), sl=vec3(0.0);
+  float lam=150.0, amp=17.0*m, off=0.40*amp; vec3 p=w; h-=off*1.25; mat3 back=mat3(1.0);
+  for(int i=0;i<10;i++){ float seen=smoothstep(1.4,3.6,lam/foot); if(seen<=0.0) break;
+    vec4 n=nd(p/lam+float(i)*3.7); float s=n.x*2.0-1.0, rg=1.0-abs(s); vec3 d=-2.0*sign(s)*n.yzw*2.0*rg/lam*back; sl+=d*lam*0.055;
+    float k=amp*seen/(1.0+dot(sl,sl)*0.9); h+=k*rg*rg; g+=k*d; p=TURN*p; back=TURN*back; lam*=0.49; amp*=0.47; }
+  // The lagoon, and the low island in the middle of it.
+  float open=smoothstep(26.0,64.0,r+14.0*(ns(q/19.0+8.0)-0.5)); h=mix(-1.9,h,open); g*=open;
+  if(r<14.0){ float edge=r+2.2*(ns(q*0.42+3.0)-0.5)+0.9*(ns(q*1.3+5.0)-0.5), t=smoothstep(3.7,7.2,edge); vec4 n=nd(q*1.9);
+    h=mix(0.085+0.05*(n.x-0.5)*smoothstep(1.2,3.0,r),h,t); g+=vec3(q.x,0.0,q.z)/max(r,0.1)*-0.9*t*(1.0-t)+n.yzw*0.05*(1.0-t); }
+  return vec4(h,g);
+}`
+
+/** Air, clouds, ring, stars. Used by the sky, by the ground seen through the air, and by the water that mirrors both. */
+const AIR = /* glsl */`
+uniform float uTime,uSky,uAlt,uStars,uGlimmer; uniform vec3 uHue,uHue2;
+const vec3 MID=vec3(0.0,SEA-R,0.0), BR=vec3(0.052,0.124,0.236)/H, BO=vec3(0.020,0.036,0.003)/H; const float BM=0.022/H, TOP=6.5*H;
+const vec3 LIGHT=vec3(1.0,0.93,0.84)*15.0;
+vec2 ball(vec3 o, vec3 d, float r){ float b=dot(o,d); vec3 q=o-b*d; float k=(r-length(q))*(r+length(q)); if(k<0.0) return vec2(1.0,-1.0); k=sqrt(k); return vec2(-b-k,-b+k); }
+/** Air between here and the edge of space, for a ray at this angle (Schüler's approximation of the Chapman function). */
+float chap(float h, float mu){ float x=(R+h)/H, c=sqrt(x*1.5708), here=exp(-h/H); if(mu>=0.0) return c/((c-1.0)*mu+1.0)*here;
+  float y=sqrt(max(0.0,1.0-mu*mu))*x; return 2.0*sqrt(y*1.5708)*exp(min(30.0,R/H-y))-c/((1.0-c)*mu+1.0)*here; }
+vec3 sunlight(vec3 p){ vec3 o=p-MID; float r=length(o); float c=chap(max(0.0,r-R),dot(o,SUN)/r); return exp(-min(vec3(60.0),(BR+BO+BM*1.1)*H*c)); }
+/** Light gathered along a ray, and in \`through\` what is left of whatever lies behind. */
+vec3 air(vec3 from, vec3 d, float far, int steps, out vec3 through){
+  through=vec3(1.0); vec3 o=from-MID; vec2 s=ball(o,d,R+TOP); s.x=max(s.x,0.0); s.y=min(s.y,far); if(s.y<=s.x) return vec3(0.0);
+  float mu=dot(d,SUN), pr=0.0597*(1.0+mu*mu), g=0.78, pm=0.1194*(1.0-g*g)*(1.0+mu*mu)/((2.0+g*g)*pow(1.0+g*g-2.0*g*mu,1.5)); pm=min(pm,2.2);
+  vec3 sum=vec3(0.0), tau=vec3(0.0); float n=float(steps), inside=step(uAlt,TOP), t0=s.x;
+  for(int i=0;i<steps;i++){ float k=(float(i)+1.0)/n, t1=mix(s.x,s.y,mix(k,k*k,inside)), dt=t1-t0, t=t0+dt*0.5; t0=t1; vec3 p=o+d*t; float r=length(p), h=max(0.0,r-R), den=exp(-h/H);
+    vec3 step_=(BR+BO+BM*1.1)*den*dt; float c=chap(h,dot(p,SUN)/r);
+    vec3 lit=exp(-min(vec3(60.0),(BR+BO+BM*1.1)*H*c+tau+step_*0.5));
+    // A little light that has bounced more than once keeps the shadow side of the air from going black.
+    vec3 glow=vec3(0.10,0.17,0.30)*exp(-min(30.0,c*0.045))*0.055;
+    sum+=((BR*pr+BM*pm)*lit+BR*glow*exp(-tau))*den*dt; tau+=step_; }
+  through=exp(-tau); return sum*LIGHT; }
+/** The thin shell of glowing air over the night side. */
+vec3 airglow(vec3 from, vec3 d, float far){ if(uAlt<TOP*0.7) return vec3(0.0); vec3 o=from-MID; float b=dot(o,d), low=length(o-b*d); if(-b>far||b>0.0) return vec3(0.0); float x=(low-R-62.0)/9.0; return mix(uHue,vec3(0.35,0.75,0.45),0.55)*exp(-x*x)*0.030*smoothstep(TOP*0.7,TOP*3.0,uAlt); }
+/** Weather: long bands along the turning of the planet, torn into cells. */
+float weather(vec3 q, float foot, int fine){ float along=dot(q,AXIS); vec3 p=q+AXIS*along*0.9; float t=uTime*0.35; p+=vec3(t,0.0,-t*0.6);
+  p+=(vec3(ns(p/420.0),ns(p/420.0+9.0),ns(p/420.0+23.0))-0.5)*330.0; float s=0.0, a=0.5, lam=520.0, all=0.0;
+  for(int i=0;i<fine;i++){ float seen=smoothstep(1.2,3.2,lam/foot); if(seen<=0.0){ s+=a*0.5; all+=a; a*=0.56; lam*=0.46; continue; } s+=a*mix(0.5,ns(p/lam+float(i)*5.1),seen); all+=a; p=TURN*p; a*=0.56; lam*=0.46; }
+  return s/all-0.17*exp(-dot(q,q)/(210.0*210.0)); }
+vec4 clouds(vec3 from, vec3 d, float far){
+  vec3 o=from-MID; vec2 s=ball(o,d,R+HC); if(s.y<0.0) return vec4(0.0); bool over=uAlt>HC; float t=over?s.x:s.y; if(t<0.0||t>far) return vec4(0.0);
+  vec3 p=o+d*t, n=p/(R+HC), q=n*R-vec3(0.0,R,0.0); float slant=max(abs(dot(n,d)),0.04), foot=t*uGlimmer/sqrt(slant);
+  float w=weather(q,foot,8), c=smoothstep(0.485,0.66,w); if(c<=0.0) return vec4(0.0);
+  float mu=dot(n,SUN); vec3 side=normalize(SUN-n*mu); float ahead=weather(q+side*9.0,foot*1.5,7)-w, more=weather(q+side*34.0,foot*4.0,5)-w;
+  float relief=clamp(1.0-ahead*13.0-more*4.0,0.12,1.9); vec3 sun=sunlight(MID+n*(R+HC+5.0))*LIGHT;
+  float day=smoothstep(-0.10,0.30,mu); vec3 col=sun*(0.085*relief*mix(0.45,1.0,day)+0.02)*(over?1.0:0.55)+vec3(0.11,0.17,0.30)*(0.006+0.55*smoothstep(-0.12,0.35,mu)*0.35);
+  float near=smoothstep(2.0,26.0,abs(uAlt-HC)); return vec4(col,c*mix(0.93,0.70,smoothstep(0.5,0.05,slant))*near*(over?1.0:0.62)*smoothstep(0.0,0.05,slant)); }
+float band(float r){ float x=(r-1.46)/0.80; if(x<0.0||x>1.0) return 0.0; vec3 q=vec3(x*9.0,0.5,0.5); float s=0.35+0.65*ns(q*1.3); s*=0.45+0.9*ns(q*5.0+3.0); s*=0.55+0.7*ns(q*21.0+8.0);
+  s*=1.0-0.92*smoothstep(0.018,0.008,abs(x-0.63))-0.6*smoothstep(0.012,0.004,abs(x-0.27)); return s*smoothstep(0.0,0.06,x)*smoothstep(1.0,0.86,x); }
+/** The ring: colour, and how much it hides. */
+vec4 ring(vec3 from, vec3 d, float far){ vec3 o=from-MID; float k=dot(d,AXIS), t=-dot(o,AXIS)/k; if(t<0.0||t>far) return vec4(0.0); vec3 p=o+d*t; float r=length(p)/R, s=band(r); if(s<=0.0) return vec4(0.0);
+  float a=dot(p,SUN), off=length(p-a*SUN)/R, lit=a>0.0?1.0:smoothstep(0.985,1.03,off); float through=pow(0.5+0.5*dot(d,SUN),5.0);
+  return vec4(mix(vec3(0.80,0.70,0.66),vec3(0.62,0.72,0.80),smoothstep(1.5,2.2,r))*LIGHT*s*(0.045+0.10*through)*lit+vec3(0.003,0.005,0.009)*s, clamp(s*0.72/(0.35+abs(k)),0.0,0.86)); }
+float shade(vec3 p){ float k=dot(SUN,AXIS), t=-dot(p-MID,AXIS)/k; return t<0.0?1.0:1.0-0.6*band(length(p-MID+SUN*t)/R); }
+vec3 stars(vec3 d, float px){ vec3 c=vec3(0.0); float milk=exp(-pow(dot(d,normalize(vec3(0.62,0.45,-0.64)))*3.6,2.0));
+  for(int l=0;l<2;l++){ float n=l==0?70.0:150.0; vec3 a=abs(d); vec2 uv=a.x>a.y&&a.x>a.z?d.yz/a.x:a.y>a.z?d.xz/a.y:d.xy/a.z; int side=a.x>a.y&&a.x>a.z?(d.x>0.0?0:1):a.y>a.z?(d.y>0.0?2:3):(d.z>0.0?4:5);
+    vec2 g=uv*n, id=floor(g); ivec3 k=ivec3(ivec2(id),side+l*9+50); float r=h3(k); if(r<(l==0?0.86:0.80-0.22*milk)) continue; vec2 at=id+0.2+0.6*vec2(h3(k+ivec3(0,0,100)),h3(k+ivec3(0,0,200))); float size=max(px*n*0.75,0.012), q=length(g-at)/size, m=h3(k+ivec3(0,0,300));
+    float mag=pow(m,l==0?7.0:4.0)*(l==0?1.5:0.35)+0.035; c+=mix(vec3(1.0,0.78,0.58),vec3(0.70,0.84,1.0),h3(k+ivec3(0,0,400)))*mag*exp(-q*q)*(1.0+0.25*sin(uTime*(1.5+3.0*m)+m*60.0)*step(uAlt,TOP)); }
+  float dust=ns(d*5.0+2.0)*0.6+ns(d*13.0)*0.4; return c+vec3(0.55,0.60,0.80)*milk*0.010*smoothstep(0.30,0.75,dust); }
+vec3 heaven(vec3 from, vec3 d, int steps, float px, bool rich){
+  vec3 t, a=air(from,d,1e9,steps,t), c=rich?stars(d,px)*uStars:vec3(0.0); vec4 r=ring(from,d,1e9); bool front=uAlt>TOP;
+  vec4 w=rich||uAlt<HC?clouds(from,d,1e9):vec4(0.0);
+  if(uAlt<TOP*2.0) r.rgb*=mix(0.55,1.0,smoothstep(0.0,0.25,d.y));
+  c=mix(c,r.rgb,r.a); vec3 veil=mix(vec3(1.0),t,0.6); c=c*t; c=mix(c,w.rgb*veil,w.a)+a*(1.0-0.45*w.a); return c+airglow(from,d,1e9); }
+`
+
+const TONE = /* glsl */`float grain(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))))-0.5; }`
+
+/** The same numbers as h3, looked up instead of worked out: a texel holds the four corners of a cell in x and y. Repeats every 64 cells. */
+function lattice() {
+  const n = 64, at = (x: number, y: number, z: number) => {
+    const s = (v: number) => (v & 63) < 32 ? v & 63 : (v & 63) - 64
+    const a = Math.imul(s(x), 1597334673), b = Math.imul(s(y), 3812015801), c = Math.imul(s(z), 2798796415)
+    let h = Math.imul(a ^ b ^ c, 1597334673); h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13
+    return h >>> 24
+  }
+  const d = new Uint8Array(n ** 3 * 4)
+  for (let z = 0, i = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { d[i++] = at(x, y, z); d[i++] = at(x + 1, y, z); d[i++] = at(x, y + 1, z); d[i++] = at(x + 1, y + 1, z) }
+  const t = new THREE.Data3DTexture(d, n, n, n); t.needsUpdate = true
+  return t
+}
+
+/** Arc lengths of the rings of vertices around the tree: finer where we land, never coarser than the curve of the planet needs. */
+function rings() {
+  const s = [0, 0.8], end = Math.PI * RADIUS
+  while (s[s.length - 1] < end) { const l = s[s.length - 1]; s.push(Math.min(end, l + Math.max(0.35, Math.min(50, l * 0.024)))) }
+  return s
+}
+
+export class Planet {
+  readonly group = new THREE.Group()
+  readonly u: Record<string, THREE.IUniform>
+  private back: THREE.Mesh
+  private seed: THREE.Mesh
+  /** Where the ground is in every pixel (place and pixel size), then what it looks like. The relief is drawn over itself many times, but lit only once. */
+  private spots = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(2, 2, THREE.FloatType) })
+  private view = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false })
+  private relief = new THREE.Scene()
+  private light = new THREE.Scene()
+  private mirror = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
+  private eye = new THREE.PerspectiveCamera()
+  private flip = new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 2 * SEA, 0, 0, 1, 0, 0, 0, 0, 1)
+
+  constructor(gl: THREE.WebGLRenderer, tree: { uHue: THREE.IUniform; uHue2: THREE.IUniform; uGrow: THREE.IUniform; uGlow: THREE.IUniform; uPulse: THREE.IUniform; uFocus: THREE.IUniform }) {
+    const S = rings(), B = S.length
+    this.spots.texture.type = gl.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType
+    this.u = { ...tree, uTime: { value: 0 }, uSky: { value: 1 }, uAlt: { value: 0 }, uStars: { value: 1 }, uGlimmer: { value: 0.001 }, uRise: { value: 0 }, uWay: { value: 0 }, uMirror: { value: this.mirror.texture }, uMirrorA: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uHigh: { value: null }, uNoise: { value: lattice() }, uSpots: { value: this.spots.texture }, uView: { value: this.view.texture }, uDeep: { value: this.spots.depthTexture } }
+
+    const at = new Float32Array(AROUND * B * 3), ix = new Uint32Array(AROUND * (B - 1) * 6)
+    for (let b = 0; b < B; b++) for (let a = 0; a < AROUND; a++) {
+      const w = a / AROUND * 2 * Math.PI, k = S[b] / RADIUS, r = Math.sin(k) * RADIUS
+      at.set([Math.sin(w) * r, -2 * RADIUS * Math.sin(k / 2) ** 2, Math.cos(w) * r], (b * AROUND + a) * 3)
+    }
+    let n = 0
+    for (let b = 0; b < B - 1; b++) for (let a = 0; a < AROUND; a++) {
+      const p = b * AROUND + a, q = b * AROUND + (a + 1) % AROUND
+      ix[n++] = p; ix[n++] = p + AROUND; ix[n++] = q; ix[n++] = q; ix[n++] = p + AROUND; ix[n++] = q + AROUND
+    }
+    this.u.uHigh.value = this.bake(gl, at, S)
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setIndex(new THREE.BufferAttribute(ix, 1))
+    const ground = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: `uniform highp sampler2D uHigh; varying vec3 vQ; const float R=${f(RADIUS)};
+void main(){ float h=texelFetch(uHigh,ivec2(gl_VertexID%${AROUND},gl_VertexID/${AROUND}),0).x; vec3 n=normalize(position+vec3(0.0,R,0.0)); vQ=position; gl_Position=projectionMatrix*viewMatrix*vec4(position+vec3(0.0,${f(SEA)},0.0)+n*max(h,0.0),1.0); }`,
+      fragmentShader: 'varying vec3 vQ; void main(){ gl_FragColor=vec4(vQ,max(length(dFdx(vQ)),length(dFdy(vQ)))*0.75+1e-4); }' }))
+    const all = new THREE.PlaneGeometry(2, 2), full = (fragmentShader: string) => new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: this.u, depthTest: false, depthWrite: false, vertexShader: RAY, fragmentShader }))
+    const sky = full(`${LAND}${AIR} uniform highp sampler2D uSpots; varying vec3 vD; void main(){ if(texelFetch(uSpots,ivec2(gl_FragCoord.xy),0).w>0.0) discard; vec3 d=normalize(vD); gl_FragColor=vec4(heaven(cameraPosition,d,18,uGlimmer,true)*uSky,1.0); }`)
+    const lit = full(GROUND_)
+    this.back = new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: this.u, depthFunc: THREE.AlwaysDepth, vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
+      fragmentShader: `uniform sampler2D uView; uniform highp sampler2D uDeep; varying vec2 vUv; ${TONE} 
+vec3 at(vec2 p){ return texture2D(uView,p).rgb; } float lum(vec3 c){ float l=dot(c,vec3(0.3,0.59,0.11)); return sqrt(l/(1.0+l)); }
+/** Smooths ridges against the sky along their direction (after Lottes' FXAA). */
+vec3 soft(vec2 p){ vec2 e=1.0/vec2(textureSize(uView,0)); vec3 c=at(p); float m=lum(c), a=lum(at(p+vec2(-e.x,e.y))), b=lum(at(p+e)), g=lum(at(p-e)), h=lum(at(p+vec2(e.x,-e.y)));
+  float lo=min(m,min(min(a,b),min(g,h))), hi=max(m,max(max(a,b),max(g,h))); if(hi-lo<max(0.03,hi*0.12)) return c;
+  vec2 d=vec2((g+h)-(a+b),(a+g)-(b+h)); d=clamp(d/(min(abs(d.x),abs(d.y))+max((a+b+g+h)*0.03,0.004)),-8.0,8.0)*e;
+  vec3 x=0.5*(at(p-d/6.0)+at(p+d/6.0)), y=x*0.5+0.25*(at(p-d*0.5)+at(p+d*0.5)); float l=lum(y); return l<lo||l>hi?x:y; }
+void main(){ gl_FragColor=vec4(soft(vUv)+grain(gl_FragCoord.xy)/600.0,1.0); gl_FragDepth=texture2D(uDeep,vUv).x; }` }))
+    this.seed = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.u, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+      vertexShader: `uniform float uGlimmer; varying vec2 vP; varying float vFar; void main(){ vP=position.xy; vec4 m=viewMatrix*vec4(0.0,${f(GROUND + 0.17)},0.0,1.0); float z=-m.z, s=max(0.95,z*uGlimmer*26.0); vFar=smoothstep(0.95,3.0,s); m.xy+=position.xy*s; gl_Position=projectionMatrix*m; }`,
+      fragmentShader: `uniform vec3 uHue,uHue2; uniform float uTime,uGrow,uRise; varying vec2 vP; varying float vFar; void main(){ vec2 p=vP; float d=length(p); if(d>1.0) discard; float beat=0.82+0.18*sin(uTime*1.5), gone=smoothstep(0.42,0.08,uGrow);
+  // Folded leaves of light around a kernel: what the tree is before it is a tree.
+  vec2 q=p*vec2(1.0,0.86)+vec2(0.0,0.02); float bud=0.0; for(int i=0;i<4;i++){ float k=float(i)-1.5, x=q.x-k*0.018*(1.0+0.5*sin(uTime*0.6+k)), w=0.030+0.030*abs(k); float y=(q.y+0.17)/0.40; float e=w*sqrt(max(0.0,sin(3.1416*clamp(y,0.0,1.0))))*(1.0-0.55*y); bud+=smoothstep(0.012,0.0,abs(abs(x)-e))*step(0.0,y)*step(y,1.0)*(0.5-0.2*y); }
+  float core=exp(-d*d*mix(420.0,60.0,vFar)), halo=exp(-d*mix(9.0,6.0,vFar))*0.20*smoothstep(1.0,0.4,d);
+  gl_FragColor=vec4((mix(uHue,uHue2,0.25)*(halo+bud*(1.0-vFar)*0.55)+mix(uHue,vec3(1.0),0.75)*core*1.5)*beat*gone*uRise,1.0); }` }))
+    ground.frustumCulled = sky.frustumCulled = lit.frustumCulled = this.back.frustumCulled = this.seed.frustumCulled = false
+    this.back.renderOrder = -3; this.seed.renderOrder = 6
+    this.relief.add(ground); this.light.add(sky, lit); this.group.add(this.back, this.seed)
+    this.eye.matrixAutoUpdate = this.eye.matrixWorldAutoUpdate = false
+  }
+
+  /** The relief never changes, so it is worked out once, on the GPU, into a texture that the vertices read. */
+  private bake(gl: THREE.WebGLRenderer, at: Float32Array, S: number[]) {
+    const B = S.length, four = new Float32Array(AROUND * B * 4)
+    for (let b = 0; b < B; b++) for (let a = 0; a < AROUND; a++) { const i = b * AROUND + a, r = Math.sin(S[b] / RADIUS) * RADIUS; four.set([at[i * 3], at[i * 3 + 1], at[i * 3 + 2], Math.max(0.3, ((S[b + 1] ?? S[b]) - S[b]) * 0.5, r / AROUND * 3)], i * 4) }
+    const src = new THREE.DataTexture(four, AROUND, B, THREE.RGBAFormat, THREE.FloatType); src.needsUpdate = true
+    const out = new THREE.WebGLRenderTarget(AROUND, B, { type: gl.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false })
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: { uAt: { value: src }, uNoise: this.u.uNoise }, depthTest: false, depthWrite: false, vertexShader: 'void main(){ gl_Position=vec4(position.xy,0.0,1.0); }',
+      fragmentShader: `uniform highp sampler2D uAt; ${LAND} void main(){ vec4 p=texelFetch(uAt,ivec2(gl_FragCoord.xy),0); gl_FragColor=vec4(land(p.xyz,p.w).x,0.0,0.0,1.0); }` }))
+    quad.frustumCulled = false
+    const old = gl.getRenderTarget(), s = new THREE.Scene(); s.add(quad)
+    gl.setRenderTarget(out); gl.render(s, new THREE.Camera()); gl.setRenderTarget(old)
+    src.dispose(); quad.geometry.dispose(); quad.material.dispose()
+    return out.texture
+  }
+
+  /** `most`: how many pixels of the planet may be worked out per frame. The tree in front of it always gets all of them. */
+  resize(w: number, h: number, most: number) {
+    this.mirror.setSize(Math.max(2, Math.round(w / 2)), Math.max(2, Math.round(h / 2)))
+    const k = Math.min(1, Math.sqrt(most / (w * h))), x = Math.max(2, Math.round(w * k)), y = Math.max(2, Math.round(h * k))
+    this.spots.setSize(x, y); this.view.setSize(x, y); this.u.uRes.value.set(x, y)
+  }
+
+  /** How far this point is above the sea. */
+  static above(p: THREE.Vector3) { return Math.hypot(p.x, p.y - SEA + RADIUS, p.z) - RADIUS }
+
+  update(time: number, cam: THREE.PerspectiveCamera, way: number) {
+    const u = this.u
+    u.uTime.value = time; u.uAlt.value = Planet.above(cam.position); u.uGlimmer.value = 2 * Math.tan(cam.fov * Math.PI / 360) / u.uRes.value.y; u.uWay.value = way
+  }
+  /** Draws the planet by itself. The scene then only has to lay it behind the tree. */
+  draw(gl: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera) {
+    const old = gl.getRenderTarget(), c = gl.getClearColor(new THREE.Color()), a = gl.getClearAlpha()
+    gl.setClearColor(0, 0); gl.setRenderTarget(this.spots); gl.clear(); gl.render(this.relief, cam)
+    gl.setRenderTarget(this.view); gl.render(this.light, cam)
+    gl.setRenderTarget(old); gl.setClearColor(c, a)
+  }
+  /** The tree upside down, as the water sees it. Only drawn while there is water to see it in. */
+  reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, on: boolean) {
+    this.u.uMirrorA.value = on ? 1 : 0
+    if (!on) return
+    const e = this.eye
+    e.matrixWorld.multiplyMatrices(this.flip, cam.matrixWorld); e.matrixWorldInverse.multiplyMatrices(cam.matrixWorldInverse, this.flip)
+    // Left and right are swapped as well, or every front would count as a back. The water swaps them once more.
+    e.projectionMatrix.copy(cam.projectionMatrix); for (const i of [0, 4, 8, 12]) e.projectionMatrix.elements[i] *= -1
+    e.projectionMatrixInverse.copy(e.projectionMatrix).invert()
+    this.back.visible = false
+    const old = gl.getRenderTarget()
+    gl.setRenderTarget(this.mirror); gl.clear(); gl.render(scene, e); gl.setRenderTarget(old)
+    this.back.visible = true
+  }
+}
+
+/** A picture-filling quad that knows the direction of every pixel. */
+const RAY = 'varying vec3 vD; void main(){ vD=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.0); gl_Position=vec4(position.xy,0.0,1.0); }'
+
+const GROUND_ = /* glsl */`${LAND}${AIR}
+uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWay,uFocus; uniform sampler2D uMirror; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
+/** Threads of light in the ground. All of them lead to one place. */
+float threads(vec3 q, float foot, float r){ float s=0.0, lam=170.0, a=1.0; vec3 p=q+(vec3(ns(q/60.0),ns(q/60.0+7.0),ns(q/60.0+13.0))-0.5)*46.0;
+  for(int i=0;i<5;i++){ float seen=smoothstep(2.0,7.0,lam/foot); if(seen<=0.0) break; float n=abs(ns(p/lam+float(i)*4.3)-0.5), wide=max(0.012,foot/lam*1.1); s+=a*seen*exp(-n*n/(wide*wide))*min(1.0,0.012/wide*1.6)*(0.5+0.5*pow(0.5+0.5*sin(r/lam*5.0+uTime*0.5+float(i)),3.0)); a*=0.72; lam*=0.36; p=TURN*p; }
+  return s; }
+void main(){
+  vec4 spot=texelFetch(uSpots,ivec2(gl_FragCoord.xy),0); if(spot.w<=0.0) discard;
+  vec3 vQ=spot.xyz, eye=cameraPosition, d=normalize(vD), n=normalize(vQ+vec3(0.0,R,0.0)); float foot=spot.w, r=length(vQ), mu=dot(n,SUN);
+  vec4 l=land(vQ,foot); float h=l.x; vec3 vW=vQ+vec3(0.0,SEA,0.0)+n*max(h,0.0); float far=length(vW-eye); vec3 N=normalize(n-(l.yzw-n*dot(l.yzw,n))*1.15);
+  vec3 sun=sunlight(vW+n*0.5)*LIGHT*shade(vW); float dusk=smoothstep(-0.30,0.25,mu);
+  vec3 sky=mix(vec3(0.0035,0.0060,0.0125),vec3(0.10,0.17,0.27)*2.4,dusk*dusk*dusk);
+  float cover=uAlt>HC*0.5?smoothstep(0.47,0.68,weather(vQ+(SUN-n*mu)*22.0,foot*2.0,6))*smoothstep(HC*0.5,HC*2.0,uAlt):0.0; sun*=1.0-0.75*cover;
+  vec3 lamp=vec3(0.0,0.35,0.0)-vW; float ld=length(lamp); float shine=uGlow*smoothstep(0.2,0.9,uGrow)*0.55+uRise*0.10*smoothstep(0.4,0.0,uGrow);
+  float wet=smoothstep(foot*0.02+0.012,-foot*0.02-0.012,h); vec3 col=vec3(0.0);
+  float web=threads(vQ,foot,r), night=smoothstep(0.10,-0.16,mu);
+  if(wet<1.0){
+    float high=clamp(h/17.0,0.0,1.0), steep=1.0-dot(N,n), mix1=ns(vQ/37.0), mix2=foot<8.0?ns(vQ/3.1):0.5;
+    vec3 wood=mix(vec3(0.085,0.030,0.062),vec3(0.135,0.066,0.050),mix1), dry=mix(vec3(0.27,0.17,0.115),vec3(0.20,0.125,0.12),mix2), stone=mix(vec3(0.21,0.195,0.21),vec3(0.36,0.34,0.36),mix2);
+    vec3 c=mix(wood,dry,smoothstep(0.42,0.74,ns(vQ/240.0+4.0)+0.25*(mix1-0.5))); c*=0.75+0.5*mix2; c=mix(c,stone,smoothstep(0.35,0.72,high+steep*0.9)); c=mix(vec3(0.42,0.34,0.27),c,smoothstep(0.10,0.55,h+0.15*(mix2-0.5))); c=mix(c,vec3(0.72,0.70,0.76),smoothstep(0.62,0.80,high-steep*0.6));
+    c=mix(c,vec3(0.030,0.030,0.036),smoothstep(12.0,6.0,r));
+    float s=max(0.0,dot(N,SUN)); col=c*(sun*s*0.32+sky*(0.55+0.45*dot(N,n)));
+    col+=c*uHue*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
+    float grows=smoothstep(0.0,0.6,h)*smoothstep(0.75,0.35,high); col+=mix(uHue,uHue2,mix1)*web*grows*night*(0.055+0.30*exp(-r/330.0))*smoothstep(5.0,40.0,r)*(1.0-0.6*uFocus);
+  }
+  if(wet>0.0){
+    // Waves: a long swell and two finer ones. What is too fine to see from here turns into a softer mirror.
+    vec3 g=vec3(0.0); float rough=0.0, lam=7.0, a=0.020, calm=mix(0.35,1.0,smoothstep(5.0,70.0,r)); vec3 p=vQ;
+    for(int i=0;i<6;i++){ float seen=smoothstep(1.6,5.0,lam/foot), sp=uTime*0.34*sqrt(lam); vec4 w=nd(p/lam+vec3(sp/lam,0.0,sp*0.6/lam)); vec4 w2=nd(p/lam*1.27+vec3(-sp*0.7/lam,3.0,sp*0.4/lam)); vec3 s=(w.yzw+w2.yzw)*a*calm; g+=vec3(s.x,0.0,s.z)*seen; rough+=a*a*calm*(1.0-seen); lam*=0.52; a*=0.92; }
+    vec3 W=normalize(n-(g-n*dot(g,n))); float c=max(dot(W,-d),0.0), F=0.02+0.98*pow(1.0-c,5.0); float blur=sqrt(rough)*2.2; F=mix(F,F*0.62,smoothstep(0.02,0.12,blur));
+    vec3 v=reflect(d,W); float up=dot(v,n); v=normalize(v+n*(max(0.0,0.02-up)+blur*0.35)); vec3 back=vec3(0.0);
+    if(uAlt<HC*3.0){ vec3 t; back=air(vW+n*0.4,v,1e9,8,t); vec4 q=ring(vW,v,1e9); back+=q.rgb*q.a*t*0.6; } else back=sky*0.8;
+    float deep=1.0-exp(min(h,0.0)*0.42); vec3 body=mix(vec3(0.075,0.21,0.185),vec3(0.006,0.034,0.050),deep);
+    vec3 sea=body*(sun*max(0.0,mu)*0.28+sky*0.8);
+    // Sunlight on a rough sea.
+    float ro=mix(0.10,0.26,smoothstep(0.0,60.0,foot)); vec3 hv=normalize(SUN-d); float nh=max(0.0,dot(n,hv)), a2=ro*ro*ro*ro, dd=nh*nh*(a2-1.0)+1.0; sea+=sun*(0.02+0.98*pow(1.0-max(0.0,dot(hv,-d)),5.0))*a2/(3.1416*dd*dd)*0.25*smoothstep(-0.03,0.05,mu)/max(0.12,dot(n,-d));
+    sea=mix(sea,back,F);
+    if(uMirrorA>0.0){ vec2 uv=gl_FragCoord.xy/uRes, off=(W-n).xz; uv.x=1.0-uv.x; vec2 sh=vec2(off.x*0.55,-abs(off.y)*0.9-off.y*0.4)*min(1.0,9.0/far); float lod=clamp(blur*18.0,0.0,4.0); vec3 m=textureLod(uMirror,uv+sh,lod).rgb*0.5+textureLod(uMirror,uv+sh*1.9,lod+1.0).rgb*0.5; sea+=m*clamp(F*1.5+0.10,0.0,0.85)*smoothstep(90.0,30.0,r); }
+    sea+=uHue*shine*0.10*exp(-r*0.16)*exp(min(h,0.0)*0.5);
+    // Life in the shallows, brighter where the water moves.
+    float shore=exp(min(h,0.0)*1.1); sea+=mix(uHue2,uHue,0.6)*night*(web*0.028*shore+shore*0.006*smoothstep(4.0,40.0,r))*(1.0-0.6*uFocus);
+    col=mix(col,sea,wet);
+  }
+  // From above, the place itself: slow rings of light that run out over sea and land.
+  float reach=max(16.0,uAlt*0.10), w=r/reach, beat=fract(uTime*0.16); col+=mix(uHue,vec3(1.0),0.25)*uRise*smoothstep(18.0,70.0,uAlt)*(1.0-uGrow)*exp(-pow((w-beat*1.6)*14.0,2.0))*(1.0-beat)*(1.0-beat)*0.16;
+  if(uAlt>HC*0.6){ vec4 c=clouds(eye,d,far+HC); if(uAlt<HC) c.a=0.0; col=mix(col,c.rgb,c.a); }
+  vec3 t, a=air(eye,d,far,14,t); col=col*t+a+airglow(eye,d,far);
+  vec4 q=ring(eye,d,far); col=mix(col,q.rgb,q.a);
+  gl_FragColor=vec4(max(vec3(0.0),col)*uSky,1.0);
+}`

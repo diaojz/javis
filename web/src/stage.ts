@@ -6,19 +6,21 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { Atlas } from './api'
 import type { Target } from './machine'
 import type { Want } from './bonds'
-import { GROUND, HEART } from './glsl'
+import { GROUND } from './glsl'
 import { LEVELS, Pace } from './pace'
 import type { Quality } from './pace'
-import { clamp, Spring } from './spring'
+import { clamp, smooth, Spring } from './spring'
 import { ORIGIN, Tree } from './tree'
 import type { Form, Voice } from './tree'
 import type { Face, Look } from './face'
 import type { Cue, Tune } from './sfx'
 import type { Suit } from './suit'
+import { Planet, RADIUS, SEA } from './planet'
+import { flight, LAND, Voyage } from './voyage'
 
 export interface Part { key: string; name: string }
 interface Label { el: HTMLElement; w: number; on: boolean; since: number }
-const PITCH = 0.13, DIST = 7.0, LOOK = new THREE.Vector3(0, 0.12, 0), LOW = -0.12, HIGH = 1.2
+const PITCH = 0.13, DIST = 7.0, LOOK = new THREE.Vector3(0, 0.12, 0), LOW = -0.12, HIGH = 1.2, FARTHEST = 1.8, LOWEST = 0.42, EXPOSURE = 0.92, MIDDLE = new THREE.Vector3(0, SEA - RADIUS, 0)
 
 /** The one 3D scene: camera, tree, picking and labels. It obeys; decisions live in the state machine. */
 export class Stage {
@@ -26,6 +28,13 @@ export class Stage {
   onlit: (on: boolean) => void = () => {}
   onlabel: (t: Target) => void = () => {}
   onready: () => void = () => {}
+  /** Where the way from the planet to the tree has come to rest: 0 in orbit, 1 at the shore, 2 under the tree. null: under way. */
+  onway: (stop: 0 | 1 | 2 | null) => void = () => {}
+  /** Somebody keeps pulling away from the tree. */
+  ondepart: () => void = () => {}
+  /** Nobody lives here yet: the planet can be looked at, but there is nothing to land for. */
+  locked = false
+  readonly way = new Voyage()
   /** The picture makes a noise. */
   oncue: (k: Cue, tune?: Tune) => void = () => {}
   readonly tree = new Tree()
@@ -35,7 +44,7 @@ export class Stage {
   topic = -1
   private gl: THREE.WebGLRenderer
   private scene = new THREE.Scene()
-  private cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60)
+  private cam = new THREE.PerspectiveCamera(36, 1, 0.1, 40000)
   private composer: EffectComposer
   private bloom: UnrealBloomPass
   private glow = new Spring(0, 2)
@@ -46,7 +55,6 @@ export class Stage {
   private fit = new Spring(1, 6)
   private shift = { x: new Spring(0, 7), y: new Spring(0, 7) }
   private lean = { x: new Spring(0, 3), y: new Spring(0, 3) }
-  private near = new Spring(this.calm ? 0 : 1, 2.1)
   private fourth = { x: 0, y: 0, v: 0 }
   private held = false
   private homing = false
@@ -68,17 +76,20 @@ export class Stage {
   private parts: Part[] = []
   private hover: Target = null
   private ring: THREE.Mesh
-  private sky: THREE.Mesh
+  private planet: Planet
+  private rest: 0 | 1 | 2 | null | undefined = undefined
+  private shown = 0; private blink = 0; private over = 0; private tall = 1; private rise = 0
   private tween: { u: { value: number }; from: number; to: number; t: number; d: number; ease: (k: number) => number }[] = []
   private v = new THREE.Vector3()
 
   constructor(private canvas: HTMLCanvasElement, private labelBox: HTMLElement) {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
     this.gl.toneMapping = THREE.ACESFilmicToneMapping
-    this.gl.toneMappingExposure = 0.92
+    this.gl.toneMappingExposure = EXPOSURE
     this.pace = new Pace(this.gl.getContext() as WebGL2RenderingContext, localStorage.getItem('quality') === 'even' ? 'even' : 'max')
     this.pace.onlevel = () => { this.glow.to = LEVELS[this.pace.level].bloom; this.resize() }
-    this.scene.add(this.sky = dome(this.tree.u), this.tree.group)
+    this.planet = new Planet(this.gl, this.tree.u)
+    this.scene.add(this.planet.group, this.tree.group)
     this.ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uA: { value: 0 }, uC: this.tree.u.uHue },
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv*2.0-1.0; vec4 m=modelViewMatrix*vec4(0.0,0.0,0.0,1.0); m.xy+=position.xy*0.034*-m.z*0.62; gl_Position=projectionMatrix*m; }',
       fragmentShader: 'uniform float uA; uniform vec3 uC; varying vec2 vUv; void main(){ float d=length(vUv), w=fwidth(d); float r=smoothstep(w*1.6,0.0,abs(d-0.82)-w*0.5); gl_FragColor=vec4(mix(uC,vec3(1.0),0.5)*r*uA,1.0); }' }))
@@ -112,7 +123,7 @@ export class Stage {
     this.refill()
     this.hover = null
     this.topic = -1; this.close = []; this.screenAt = -1e9; this.screen = new Float32Array(a.points.length * 3)
-    if (fresh) { this.born = this.calm ? 1 : this.begun ? 0.25 : 0; this.hurry = 1; if (this.want === 'tree' && a.points.length) this.oncue('grow') } else { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
+    if (fresh) { this.born = this.calm || !this.told ? 1 : 0.25; this.hurry = 1; if (this.told && this.want === 'tree' && a.points.length) this.oncue('grow') } else { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
     if (!this.begun) { this.begun = true; this.resize() }
     this.pace.poke(5000)
     this.onlit(false)
@@ -174,6 +185,7 @@ export class Stage {
     if (!ids) this.topic = -1
     const n = ids ? this.tree.mark(ids) : 0, u = this.tree.u
     this.ease(u.uFocus, n ? 1 : 0, 0.45)
+    if (n && !this.told) this.skip()
     if (n && flow && !this.calm) {
       u.uQuery.value = 0; u.uArrive.value = 0
       this.ease(u.uQuery, 1.25, 2.4, k => k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) ** 2)
@@ -214,7 +226,20 @@ export class Stage {
     if (this.tree.apart.to > 0.5) { this.vm.x = vx * 3.4; this.vm.y = vy * 2.2 } else { this.vYaw = -vx * 3.4; this.vPitch = vy * 2 }
   }
   turnFourth(d: number) { this.pace.poke(); this.fourth.v += d * 9 }
-  zoom(f: number) { this.pace.poke(); this.homing = false; this.zoomed.to = clamp(this.zoomed.to * f, 0.3, 1.8) }
+  zoom(f: number) {
+    this.pace.poke(); this.homing = false
+    if (!this.told) { if (!this.locked) this.way.zoom(f); return }
+    const to = this.zoomed.to * f
+    this.zoomed.to = clamp(to, 0.3, FARTHEST)
+    // The end of the range gives way when somebody goes on pulling: the tree folds up and the planet comes back.
+    this.over = to > FARTHEST ? this.over + Math.log(f) : 0
+    if (this.over > 0.4) this.ondepart()
+  }
+  /** On to the next place: down to the shore, then let it grow. */
+  onward() { if (this.locked) return; this.pace.poke(); this.face(); this.oncue(this.way.dest < LAND ? 'fall' : 'bell'); this.way.onward() }
+  /** Away from the tree. `all`: right up into orbit instead of as far as somebody pulls. */
+  depart(all: boolean) { this.told = false; this.over = 0; this.topic = -1; this.zoomed.to = 1; this.face(); this.pace.poke(); this.oncue('close'); if (all) this.way.leave(); else this.way.zoom(1.12) }
+  private face() { this.homing = true; this.vYaw = this.vPitch = 0; this.goYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = PITCH }
   explode(to: 0 | 1) {
     // The visor of the suit makes its own noise when it moves.
     if (this.tree.apart.to !== to) { this.wave(ORIGIN, 0.8); if (this.tree.form === 'tree') this.oncue(to ? 'open' : 'close') }
@@ -229,6 +254,7 @@ export class Stage {
     const h = this.tree.homes[c]
     if (!h) return
     const a = Math.atan2(h.x, h.z)
+    if (!this.told) this.skip()
     this.topic = c; this.pace.poke(3500); this.homing = true; this.vYaw = this.vPitch = 0; this.zoomed.to = 0.66
     this.goYaw = a + Math.round((this.yaw - a) / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = 0.06
   }
@@ -236,8 +262,8 @@ export class Stage {
     this.pace.poke(3500); this.homing = true; this.vYaw = this.vPitch = 0; this.zoomed.to = 1; this.topic = -1
     this.goYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = PITCH
   }
-  /** Jump past the rest of the opening, quickly but not abruptly. */
-  skip() { this.hurry = 5; this.near.w = 8; this.pace.poke() }
+  /** Straight to the tree, quickly but not abruptly. */
+  skip() { this.hurry = 5; if (!this.locked && !this.told) { this.face(); this.way.skip() } this.pace.poke() }
   /** A hand is in view: stay at the full frame rate. */
   wake() { this.pace.poke(1200) }
   /** Parallax: the view leans a little with the pointer. x, y in -1..1. */
@@ -327,10 +353,13 @@ export class Stage {
     this.cam.aspect = w / h
     // Step back until the scene fits the space that the panels leave free.
     this.fit.to = Math.max(1, h * 0.8 / Math.max(180, Math.min((w - left - right) * 1.02, h - bottom - top)))
+    // In orbit the whole planet has to fit, also on a narrow screen.
+    this.tall = Math.max(1, 0.56 * h / (0.8 * w))
     this.shift.x.to = (right - left) / 2; this.shift.y.to = (bottom - top) / 2
     if (!this.begun) { this.fit.jump(this.fit.to); this.shift.x.jump(this.shift.x.to); this.shift.y.jump(this.shift.y.to) }
     const u = this.tree.u
     u.uView.value.set(w * dpr, h * dpr); u.uPx.value = dpr; u.uScale.value = h * dpr * 0.062; this.screenAt = -1e9
+    this.planet.resize(w * dpr, h * dpr, LEVELS[this.pace.level].planet)
   }
 
   private frame(now: number) {
@@ -353,32 +382,68 @@ export class Stage {
     const u = this.tree.u
     u.uPulse.value += (this.energy - u.uPulse.value) * Math.min(1, dt * 7)
     if (this.begun && this.born < 1) { this.born = Math.min(1, this.born + dt * this.hurry / 4.2); this.pace.poke(800) }
-    u.uGrow.value = this.born >= 1 ? 1.2 : this.born * (1.35 - 0.35 * this.born)
-    if (this.born > 0.93 && !this.told) { this.told = true; this.wave(ORIGIN); this.onready() }
+    const p = this.travel(dt), grow = (x: number) => x * (1.35 - 0.35 * x) + 0.2 * smooth((x - 0.92) / 0.08)
+    u.uGrow.value = grow(Math.min(this.born, flight.grown(p)))
+    this.tree.group.visible = u.uGrow.value > 0.001
+    if (this.born > 0.93 && p > 0.985 && !this.told && this.way.dest === 1 && !this.way.pulling) { this.told = true; this.wave(ORIGIN); this.onready() }
     if (this.pulse) { const q = this.pulse.k.value; u.uWave.value.w = q * 5.2; u.uWaveA.value = this.pulse.power * (1 - q) ** 1.4; if (q >= 1) this.pulse = null }
-    this.near.to = this.begun ? 0 : 1
-    const near = this.near.step(dt), sway = this.calm ? 0 : Math.sin(this.time * 0.21) * 0.035
-    const yaw = this.yaw + sway - this.lean.x.step(dt) * 0.06 - near * 0.9, pitch = this.pitch + this.lean.y.step(dt) * 0.03 + near * 0.12, open = this.tree.apart.x
-    const d = u.uDist.value = DIST * this.fit.step(dt) * this.zoomed.step(dt) * (1 - near * 0.5) * (1 + 0.04 * open)
-    this.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d).add(LOOK)
-    this.cam.lookAt(LOOK)
-    this.cam.setViewOffset(innerWidth, innerHeight, this.shift.x.step(dt), this.shift.y.step(dt), innerWidth, innerHeight)
+    const here = smooth((p - 0.55) / 0.45), whole = flight.whole(p), sway = this.calm ? 0 : Math.sin(this.time * 0.21) * 0.035
+    const yaw = this.yaw + sway - this.lean.x.step(dt) * 0.06 + flight.yaw(p), pitch = this.pitch + this.lean.y.step(dt) * 0.03 + flight.pitch(p), open = this.tree.apart.x
+    const d = u.uDist.value = DIST * Math.exp(flight.far(p)) * (1 + (this.fit.step(dt) - 1) * here) * this.zoomed.step(dt) ** here * (1 + (this.tall - 1) * whole) * (1 + 0.04 * open)
+    this.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d).add(this.goal.copy(LOOK).setY(LOOK.y + flight.lift(p)))
+    // Never under water, however low somebody drags.
+    const high = Planet.above(this.cam.position)
+    if (high < LOWEST) this.cam.position.y += LOWEST - high
+    this.cam.lookAt(this.goal.lerp(MIDDLE, whole))
+    this.cam.near = Math.max(0.1, Math.min(d * 0.02, high * 0.2)); this.cam.far = 45000 + d; this.cam.updateProjectionMatrix()
+    this.cam.setViewOffset(innerWidth, innerHeight, this.shift.x.step(dt) * here, this.shift.y.step(dt) * here, innerWidth, innerHeight)
     this.cam.updateMatrixWorld()
     this.tree.spin.yaw = yaw + this.mYaw.step(dt, open > 0.5 ? 20 : 6); this.tree.spin.pitch = this.mPitch.step(dt, open > 0.5 ? 20 : 6) - pitch * 0.55
-    this.sky.position.copy(this.cam.position)
     this.reach(now)
     this.tree.update(dt, this.calm ? 12 : this.time, this.calm, this.wants)
 
-    if (this.tree.form === 'suit') this.suit!.update(dt, this.calm, { x: this.lean.x.to, y: this.lean.y.to }, yaw, this.cam)
+    // The suit is not carried through the air: it comes together where the tree would stand.
+    if (this.tree.form === 'suit') {
+      const there = flight.grown(p) > 0.5
+      if (there && !this.suit!.group.visible) this.suit!.assemble(yaw)
+      this.suit!.group.visible = there
+    }
+    if (this.tree.form === 'suit' && this.suit!.group.visible) this.suit!.update(dt, this.calm, { x: this.lean.x.to, y: this.lean.y.to }, yaw, this.cam)
 
     const spot = (this.ring.material as THREE.ShaderMaterial).uniforms.uA, i = this.hover?.kind === 'memory' ? this.tree.where(this.hover.id) : undefined
     if (i !== undefined) this.tree.at(i, this.ring.position)
     spot.value += ((i !== undefined ? 1 : 0) - spot.value) * Math.min(1, dt * 16)
     this.ring.visible = spot.value > 0.01
     this.bloom.strength = this.glow.step(dt); this.bloom.enabled = this.bloom.strength > 0.01
-    this.pace.begin(); this.composer.render(dt); this.pace.end()
+    this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
+    this.planet.u.uRise.value = this.rise
+    this.pace.begin()
+    this.planet.update(this.calm ? 12 : this.time, this.cam, p)
+    this.planet.draw(this.gl, this.cam)
+    this.planet.reflect(this.gl, this.scene, this.cam, d > 8 && d < 160)
+    this.composer.render(dt); this.pace.end()
     this.place(now)
   }
+
+  /** One step along the way. Where motion is not wanted, the places follow each other through a short darkness instead. */
+  private travel(dt: number) {
+    const w = this.way, was = w.p
+    if (w.still) { w.step(dt) } else {
+      this.pace.poke(900); w.step(dt, this.held && w.pulling)
+      if (was < LAND + 0.02 && w.p >= LAND + 0.02 && this.want === 'tree') this.oncue('grow')
+    }
+    if (this.calm) {
+      if (!w.pulling && !w.still) w.jump(w.dest)
+      const change = !w.pulling && this.shown !== w.p
+      this.blink = clamp(this.blink + (change ? dt : -dt) / 0.22)
+      if (change) { this.pace.poke(900); if (this.blink >= 1) this.shown = w.p }
+      this.gl.toneMappingExposure = EXPOSURE * (1 - this.blink)
+    } else this.shown = w.p
+    const rest = !w.still || this.shown !== w.p ? null : w.p === 0 ? 0 : w.p === 1 ? 2 : 1
+    if (rest !== this.rest) { this.rest = rest; this.onway(rest) }
+    return this.shown
+  }
+  private goal = new THREE.Vector3()
 
   /** Decide which connections should live now: the pointer to what it touches, that memory to its real relatives. */
   private reach(now: number) {
@@ -457,21 +522,4 @@ export class Stage {
       settle(l, z < 1 && !hidden && open < 0.4 && this.told && inside(l, x, y) && free(l, x, y), x, y)
     }
   }
-}
-
-/** Night around the tree: a glow at the horizon, and very faint, very far trees of light. */
-function dome(uniforms: Tree['u']) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 20), new THREE.ShaderMaterial({ uniforms, side: THREE.BackSide, depthWrite: false, depthTest: false,
-    vertexShader: 'varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: `uniform vec3 uHue,uHue2; uniform float uTime,uGrow; varying vec3 vD;
-float h1(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-float ns(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y); }
-void main(){ vec3 d=normalize(vD); float a=atan(d.x,-d.z), y=d.y+${HEART.toFixed(2)}*0.4;
-  float mist=exp(-abs(y+0.10)*5.5)*0.050+exp(-abs(y-0.25)*2.2)*0.014; float cloud=ns(vec2(d.x*4.0+d.z*2.7,y*5.0))*0.6+ns(vec2(d.x*9.0-d.z*7.0+3.0,y*12.0))*0.4;
-  vec3 c=mix(uHue,uHue2,cloud)*mist*(0.35+1.1*cloud*cloud);
-  vec2 g=vec2(a*34.0,y*34.0), id=floor(g), q=fract(g)-0.5; float r=h1(id); q-=(vec2(h1(id+7.0),h1(id+3.0))-0.5)*0.6;
-  c+=mix(uHue,uHue2,h1(id+9.0))*step(0.90,r)*exp(-dot(q,q)*70.0)*0.10*smoothstep(-0.12,0.05,y)*smoothstep(0.75,0.1,y)*(0.6+0.4*sin(uTime*0.6+r*90.0));
-  gl_FragColor=vec4(c*smoothstep(0.0,0.6,uGrow)+vec3(0.0012,0.0018,0.0028)+(h1(gl_FragCoord.xy)-0.5)/300.0,1.0); }` }))
-  m.renderOrder = -1; m.frustumCulled = false
-  return m
 }

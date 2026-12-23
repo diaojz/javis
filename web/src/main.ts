@@ -12,6 +12,7 @@ import type { Did } from './pointer'
 import { Hud } from './hud'
 import { PANELS, restoreDialog } from './panels'
 import { Stage } from './stage'
+import { NAME } from './planet'
 import { Mask } from './mask'
 import type { Form } from './tree'
 import type { Ctx } from './panels'
@@ -47,6 +48,8 @@ const machine = new Machine(runEffect)
 function runEffect(e: Effect) {
   switch (e.do) {
     case 'skip': sky.skip(); break
+    case 'onward': sky.onward(); break
+    case 'depart': sky.depart(e.all); break
     case 'explode': sky.explode(e.to); break
     case 'show': case 'hide': break                 // the state change already updates the drawer
     case 'close': [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1)?.close(); break
@@ -74,7 +77,7 @@ machine.onchange = s => {
     insets()
   }
   tooltip(s.modal ? null : s.hover?.kind === 'memory' ? s.hover : s.hover ? null : chosen())
-  document.body.classList.toggle('apart', s.open)
+  document.body.classList.toggle('apart', s.open); document.body.classList.toggle('away', s.away)
 }
 
 // ---------------------------------------------------------------- shell
@@ -98,6 +101,7 @@ async function wear(f: Form) {
   // The suit may load slowly: only the last choice is remembered.
   try { await sky.setForm(f); if (worn === f) localStorage.setItem('form', f) } catch (e) { draw('tree'); throw e }
 }
+const backBtn = h('button', { type: 'button', class: 'ghost face', title: '回到星球（P）', 'aria-keyshortcuts': 'P', onclick: () => machine.send({ t: 'depart', by: 'ui' }) }, '回到星球')
 const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
 const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
 const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
@@ -118,7 +122,7 @@ const handBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'f
     camBox.hidden = false; camState.textContent = '正在启动手势模型'; try { await hands.start() } finally { camBox.hidden = !hands.on }
   }
   camBox.hidden = !hands.on; handBtn.setAttribute('aria-pressed', String(hands.on)); document.body.classList.toggle('hands-on', hands.on)
-  if (hands.on) coach()
+  guide(); if (hands.on) coach()
 }) }, '手势')
 
 function gestureGuide() {
@@ -129,7 +133,7 @@ function gestureGuide() {
       h('li', {}, h('b', {}, '移动手'), '：光标跟着走，手形随意'),
       h('li', {}, h('b', {}, '捏一下'), '：点击。拇指和食指碰一下就松开'),
       h('li', {}, h('b', {}, '捏住移动'), '：拖动。转动记忆树，或滚动列表'),
-      h('li', {}, h('b', {}, '双手捏住拉开'), '：放大；合拢：缩小')),
+      h('li', {}, h('b', {}, '双手捏住拉开'), '：靠近。从星球降落，让种子长成树；合拢就一路退回去')),
     h('p', { class: 'hint' }, '手肘可以放在桌上，手不用举高。摄像头画面只在本页处理，不上传、不保存。'),
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'ghost', onclick: () => m.close() }, '先不用'),
       h('button', { type: 'button', onclick: () => { read(); m.close(); handBtn.click() } }, '已了解，打开摄像头')))
@@ -159,7 +163,20 @@ const camBox = h('div', { class: 'cam', hidden: true }, steps, video, camState, 
   h('button', { type: 'button', class: 'ghost', onclick: () => machine.send({ t: 'overview' }) }, '回到总览'), tuneBtn))
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
-const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint]
+/** The way down: where we are, and the one thing to do next. */
+const placeName = h('h1', {}, NAME), placeText = h('p', { role: 'status' }), onBtn = h('button', { type: 'button', onclick: () => machine.send({ t: 'select', at: null }) })
+const voyage = h('section', { class: 'voyage', 'aria-label': '前往记忆树' }, placeName, placeText,
+  h('div', { class: 'row' }, onBtn, h('button', { type: 'button', class: 'ghost', title: 'Esc', onclick: () => machine.send({ t: 'overview' }) }, '直接到树下')))
+let stop: 0 | 1 | 2 | null = null
+sky.onway = s => { stop = s; guide() }
+function guide() {
+  voyage.classList.toggle('still', stop === 0 || stop === 1); voyage.classList.toggle('shore', stop === 1)
+  if (stop !== 0 && stop !== 1) return
+  const how = hands.on ? '双手捏住，慢慢拉开' : matchMedia('(pointer: coarse)').matches ? '双指慢慢张开' : '向上滚动滚轮'
+  placeText.textContent = stop ? `种子醒着。${how}，让它长成树。` : `你的记忆长在这颗星球上。${how}，降落到水边。`
+  onBtn.textContent = stop ? '让它生长' : '降落'
+}
+const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn, backBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint, voyage]
 if (DEMO) {                                        // speech needs the local backend
   callBtn.hidden = mic.hidden = voiceBtn.hidden = true
   shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
@@ -167,12 +184,13 @@ if (DEMO) {                                        // speech needs the local bac
 const hands: Hands = new Hands(video, r => pointer.take(r), s => { if (camState.textContent !== s) camState.textContent = s })
 const pointer = new HandPointer(sky, machine, () => hands.cancel())
 if (import.meta.env.DEV) Object.assign(window, { __hands: hands, __pointer: pointer, __machine: machine })
+guide()
 const oops = (e: Error) => toast(e.message, true)
 
 /** The first time, let people try the three things once instead of remembering a list. */
 function coach() {
   if (localStorage.getItem('gesture-coach') === '1') return
-  const todo = new Map<Did, HTMLElement>([['move', h('li', {}, '把手举到镜头前，移动光标')], ['tap', h('li', {}, '对准一个亮点，捏一下')], ['drag', h('li', {}, '在空白处捏住，左右移动')]])
+  const todo = new Map<Did, HTMLElement>([['move', h('li', {}, '把手举到镜头前，移动光标')], ['tap', h('li', {}, '捏一下，就是点击')], ['drag', h('li', {}, '在空白处捏住，左右移动')]])
   steps.replaceChildren(...todo.values()); steps.hidden = false
   pointer.ondid = d => {
     todo.get(d)?.classList.add('done'); todo.delete(d)
@@ -214,7 +232,7 @@ async function boot() {
   const p = s.personas.find(x => x.id === s.active)
   if (!p) return welcome()
   ctx.pid = p.id; ctx.persona = p; ctx.jobs = []; stale = false
-  machine.send({ t: 'reset' })
+  machine.send({ t: 'reset' }); sky.locked = false
   document.documentElement.style.setProperty('--hue', String(p.hue))
   app.replaceChildren(...shell)
   fold(localStorage.getItem('talk') === '0')
@@ -263,7 +281,8 @@ async function poll() {
 }
 
 function welcome() {
-  ctx.pid = drawnPid = ''; clearTimeout(pollTimer)
+  ctx.pid = drawnPid = ''; clearTimeout(pollTimer); sky.locked = true
+  if (!machine.state.away) machine.send({ t: 'depart', by: 'ui' })
   sky.load({ total: 0, clusters: [], edges: [], points: [] }, 190); sky.setInset(0, 0, 0); hud.clear()
   const name = h('input', { maxlength: 60, autocomplete: 'off' }), bio = h('textarea', { rows: 3, maxlength: 2000 })
   app.replaceChildren(h('main', { class: 'welcome' },
@@ -298,7 +317,7 @@ function show(k: string, arg?: string) {
 }
 /** Opens search, or returns to its box when it is already open. */
 function find() {
-  if (!ctx.pid || machine.state.intro) return
+  if (!ctx.pid) return
   if (machine.state.panel !== 'search') return show('search')
   const q = drawerBody.querySelector<HTMLInputElement>('input[type=search]'); q?.focus(); q?.select()
 }
@@ -321,6 +340,7 @@ function closeDrawer() {
 
 function help() {
   modal('操作方式', h('div', { class: 'help' },
+    h('p', {}, `旅程：从「${NAME}」的轨道出发，放大是降落，到水边再放大，种子就长成记忆树；每次松手都会停在下一站。在树下一直缩小，或按 P，回到星球。Esc 直接到树下。`),
     h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心（战甲版点头盔）展开或收起功能，点精灵选中它、再点一次打开，点主题名走近它。'),
     h('p', {}, '键盘：/ 或 ⌘K / Ctrl+K 打开 AI 搜索，方向键转动，+ / − 缩放，E 展开或收起树心，, / . 切换主题，H 回到总览，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
     h('p', {}, '外观：顶部「记忆树 / 战甲」随时切换，记忆和功能都一样。战甲版的「换脸」可以上传一张照片，把脸放进面甲里，照片不离开这台电脑。'),
@@ -347,6 +367,7 @@ async function openMemory(id: number) {
 sky.onlabel = t => machine.send({ t: 'select', at: t })
 sky.onlit = on => machine.send({ t: 'lit', on })
 sky.onready = () => machine.send({ t: 'ready' })
+sky.ondepart = () => machine.send({ t: 'depart' })
 let tipId: number | null = null
 const chosen = (): Target => machine.state.pick === null ? null : { kind: 'memory', id: machine.state.pick }
 function tooltip(t: Target) {
@@ -532,6 +553,7 @@ addEventListener('drop', e => {
   void upload(files)
 })
 
+document.body.classList.add('away')
 if (localStorage.getItem('form') === 'suit') void wear('suit').catch(oops); else void wear('tree')
 boot().catch(e => {
   app.replaceChildren(h('main', { class: 'welcome' }, h('h1', {}, 'JARVIS 没有启动成功'), h('p', {}, e.message), h('button', { type: 'button', onclick: () => location.reload() }, '重试')))

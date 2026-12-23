@@ -1,7 +1,7 @@
 /** Every sound is made here from oscillators and noise: nothing is sampled, nothing is downloaded.
  *  The suit is metal, motors and current. The tree is breath, wood and bells, always in one pentatonic scale. */
 export type Cue = 'assemble' | 'plate' | 'lock' | 'power' | 'visor-up' | 'visor-down' | 'blip' | 'scan'
-  | 'grow' | 'bloom' | 'open' | 'close' | 'bell' | 'recall'
+  | 'fall' | 'grow' | 'bloom' | 'open' | 'close' | 'bell' | 'recall'
 /** `pan`: -1 left .. 1 right. `n`: which one, so that the same memory always rings the same note. */
 export interface Tune { pan?: number; n?: number }
 
@@ -9,7 +9,7 @@ const SCALE = [0, 2, 4, 7, 9], ROOT = 293.66                       // D major pe
 /** The k-th step of the scale; five steps make an octave. */
 export const pitch = (k: number) => ROOT * 2 ** (Math.floor(k / 5) + SCALE[((k % 5) + 5) % 5] / 12)
 /** The least time between two cues of a kind, in seconds, so that sweeping over memories does not become a rattle. */
-const REST: Partial<Record<Cue, number>> = { bell: 0.09, blip: 0.07, recall: 0.8, scan: 0.8, bloom: 0.8, assemble: 0.4, open: 0.25, close: 0.25, 'visor-up': 0.25, 'visor-down': 0.25 }
+const REST: Partial<Record<Cue, number>> = { bell: 0.09, blip: 0.07, recall: 0.8, scan: 0.8, bloom: 0.8, fall: 3, grow: 3, assemble: 0.4, open: 0.25, close: 0.25, 'visor-up': 0.25, 'visor-down': 0.25 }
 
 interface Tone { type?: OscillatorType; to?: number; attack?: number; pan?: number; wet?: number; low?: number; hold?: number }
 
@@ -61,6 +61,11 @@ export class Synth {
       case 'scan':
         this.tone(t, 1.7, 0.09, 90, { type: 'sawtooth', to: 260, attack: 0.9, low: 900, wet: 0.2 }); this.air(t, 1.7, 0.035, 900, 5200, 3, { attack: 1.1, wet: 0.3 })
         for (let i = 0; i < 9; i++) this.tone(t + i * 0.17 - i * i * 0.004, 0.06, 0.06, [880, 1320, 1174, 1760][i % 4], { type: 'triangle', pan: i % 2 ? 0.4 : -0.4, wet: 0.25 })
+        break
+      case 'fall':
+        // Down through the air: silence first, then wind that rises and lets go at the shore.
+        this.pad(t, 6.5, 0.05); this.tone(t, 6, 0.10, 55, { to: 82, attack: 3, wet: 0.4 }); this.air(t + 1.2, 5, 0.13, 180, 1100, 0.6, { attack: 3.4, wet: 0.5 })
+        ;[-5, 0, 4].forEach((s, i) => this.bell(t + 0.1 + i * 0.5, s, 0.045, (i - 1) * 0.5, 2.4))
         break
       case 'grow':
         this.breath(t, 4.4, 0.13); this.pad(t, 4.6, 0.075)
