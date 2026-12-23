@@ -33,3 +33,9 @@ cd web && npm run build
 - **隐私边界**：禁止向公开仓库提交真实密钥、私人中转站域名、个人数据或 `data/settings.json`。
 - **本地安全**：`server/app.py` 仅监听本机回环并校验 Host/Origin，不得放宽为对外监听或通配 CORS。
 - **前端样式**：修改 `web/src/` 后需运行 `cd web && npm run build` 校验 TypeScript 类型与打包。
+
+## 任务进度（跨窗口续接）
+
+- 开工先读根目录的 `PROGRESS.md`（若存在），再用 `git status`、`git log` 核对，从「当前位置」继续。
+- 每完成一项、改变方案或准备中断前，立即更新它：当前位置、待办、已完成（附验证结果）、踩坑。
+- 该文件仅限本地，已被 `.gitignore` 忽略，不得提交，也不要写入密钥或个人信息。
