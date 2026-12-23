@@ -1,0 +1,18 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi", "uvicorn[standard]", "python-multipart", "httpx",
+  "fastembed", "usearch", "numpy", "scikit-learn", "jieba",
+  "mlx-whisper; sys_platform == 'darwin'", "ocrmac; sys_platform == 'darwin'",
+  "pypdf", "python-docx", "beautifulsoup4", "charset-normalizer", "pillow", "pillow-heif",
+  "cryptography", "openpyxl",
+]
+[dependency-groups]
+dev = ["pytest"]
+[tool.uv]
+package = false
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true

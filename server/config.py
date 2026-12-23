@@ -1,0 +1,71 @@
+"""Paths and user settings. Everything lives under data/ and never leaves this machine by default."""
+import json, os, threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("JARVIS_DATA", ROOT / "data"))
+VAULTS = DATA / "vaults"
+MODELS = ROOT / "models"
+WEB = ROOT / "web" / "dist"
+PORT = int(os.environ.get("JARVIS_PORT", "8787"))
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+os.environ.setdefault("HF_HOME", str(MODELS / "hf"))
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+DEFAULTS = {
+    "provider": "openai",                       # openai (compatible endpoint) | ollama
+    "base_url": "https://api.openai.com/v1",
+    "model": "gpt-4o-mini",
+    "api_key": "",
+    "local_url": "http://127.0.0.1:11434",      # Ollama: optional, and the stand-in until an API key is saved
+    "local_model": "qwen2.5:7b",
+    "speech": "local",                          # relay | local
+    "speech_url": "",
+    "speech_key": "",
+    "speech_voice": "alloy",
+    "voice": "Reed (中文（中国大陆）)",
+    "speech_rate": 210,
+    "whisper": "mlx-community/whisper-large-v3-turbo",
+    "caption_media": True,
+    "active": "",
+}
+_lock = threading.Lock()
+
+
+def load() -> dict:
+    f = DATA / "settings.json"
+    return DEFAULTS | (json.loads(f.read_text()) if f.exists() else {})
+
+
+def save(patch: dict) -> dict:
+    with _lock:
+        s = load() | {k: v for k, v in patch.items() if k in DEFAULTS}
+        DATA.mkdir(parents=True, exist_ok=True)
+        os.chmod(DATA, 0o700)
+        tmp = DATA / "settings.tmp"
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(s, ensure_ascii=False, indent=2))
+        tmp.replace(DATA / "settings.json")
+        return s
+
+
+def is_local(url: str) -> bool:
+    from urllib.parse import urlparse
+    return urlparse(url).hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def llm(s: dict | None = None) -> dict:
+    """The model that will really answer. A remote service without a key falls back to the local one."""
+    s = s or load()
+    if s["provider"] == "openai" and (s["api_key"] or is_local(s["base_url"])):
+        return {"provider": "openai", "url": s["base_url"], "model": s["model"], "key": s["api_key"], "fallback": False}
+    return {"provider": "ollama", "url": s["local_url"], "model": s["local_model"], "key": "", "fallback": s["provider"] == "openai"}
+
+
+def relay_speech(s: dict) -> bool:
+    return s["speech"] == "relay" and bool(s["speech_key"])
+
+
+def v1(url: str) -> str:
+    url = url.rstrip("/")
+    return url if url.endswith("/v1") else url + "/v1"

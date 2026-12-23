@@ -1,0 +1,181 @@
+"""Speech, picture and video understanding. Only live speech may use the relay; imported files stay on this machine."""
+import base64, io, json, re, subprocess, threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import httpx
+from . import config
+from .parsers import ts
+
+# MLX streams are bound to a thread, so speech recognition owns one.
+_asr = ThreadPoolExecutor(1, thread_name_prefix="asr")
+_say = threading.Semaphore(3)
+# Subtitle credits that Whisper learned from videos and invents on noise.
+GHOST = re.compile(r"请不吝点赞|打赏支持明镜|字幕由.{0,12}(?:提供|制作)|^以下是普通话的句子")
+
+
+def run(*cmd, timeout=1800):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise RuntimeError(f"{Path(str(cmd[0])).name} 失败：{r.stderr.decode(errors='replace').strip()[-240:]}")
+    return r.stdout
+
+
+def probe(p: Path) -> dict:
+    d = json.loads(run("ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", "-i", f"file:{p}"))
+    f = d.get("format", {})
+    return {"duration": float(f.get("duration") or 0), "ts": ts((f.get("tags") or {}).get("creation_time")),
+            "audio": any(s["codec_type"] == "audio" for s in d.get("streams", []))}
+
+
+def _transcribe(pcm, repo, prompt):
+    import mlx_whisper
+    return mlx_whisper.transcribe(pcm, path_or_hf_repo=repo, initial_prompt=prompt,
+                                  condition_on_previous_text=False, no_speech_threshold=0.5)
+
+
+def _pcm(p: Path):
+    """16 kHz mono samples, or None when there is nothing to hear: recognisers invent sentences on silence."""
+    import numpy as np
+    raw = run("ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{p}", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-")
+    pcm = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
+    if len(pcm) < 1600 or float(np.sqrt((pcm ** 2).mean())) < 5e-4:
+        return None
+    return pcm
+
+
+def transcribe(p: Path, names=()) -> list[dict]:
+    """On-device: [{start, end, text}]. Names given as context are spelled the way the vault spells them."""
+    pcm = _pcm(p)
+    if pcm is None:
+        return []
+    prompt = "以下是普通话的句子，使用简体中文和标点。" + (f"提到的人和词：{'、'.join(names)}。" if names else "")
+    r = _asr.submit(_transcribe, pcm, config.load()["whisper"], prompt).result()
+    return [{"start": s["start"], "end": s["end"], "text": s["text"].strip()} for s in r["segments"]
+            if s["text"].strip() and not GHOST.search(s["text"].strip()) and not (len(s["text"]) > 7 and s["text"].strip("。， ") in prompt) and s.get("no_speech_prob", 0) < 0.8 and s.get("compression_ratio", 1) < 2.6]
+
+
+def speech_chunks(segs, kind, base_ts, size=320):
+    cur, start = "", 0.0
+    for s in segs:
+        if cur and len(cur) + len(s["text"]) > size:
+            yield {"kind": kind, "text": cur, "offset": start, "ts": base_ts and base_ts + start}
+            cur = ""
+        if not cur:
+            start = s["start"]
+        cur += s["text"] if not cur or cur[-1] in "，。！？,.!?" else "，" + s["text"]
+    if cur:
+        yield {"kind": kind, "text": cur, "offset": start, "ts": base_ts and base_ts + start}
+
+
+def open_image(src):
+    from PIL import Image, ImageOps
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    im = Image.open(src)
+    exif = im.getexif()
+    taken = exif.get_ifd(0x8769).get(36867) or exif.get(306)
+    when = ts(str(taken).replace(":", "-", 2)) if taken else None
+    return ImageOps.exif_transpose(im).convert("RGB"), when
+
+
+def ocr(im) -> str:
+    from ocrmac import ocrmac
+    return " ".join(t for t, conf, _ in ocrmac.OCR(im, language_preference=["zh-Hans", "en-US"]).recognize() if conf >= 0.3)
+
+
+def caption(im) -> str:
+    """Describe a picture with the local vision model. Pictures are never sent to a cloud provider."""
+    s = config.load()
+    if not s["caption_media"] or not config.is_local(s["local_url"]):
+        return ""
+    im = im.copy(); im.thumbnail((896, 896))
+    b = io.BytesIO(); im.save(b, "JPEG", quality=85)
+    r = httpx.post(s["local_url"] + "/api/chat", timeout=180, json={
+        "model": s["local_model"], "stream": False, "think": False, "options": {"temperature": 0.2, "num_predict": 160},
+        "messages": [{"role": "user", "content": "用一两句中文客观描述这张图：场景、人物动作、物品、氛围。不要猜测身份，不要开场白。",
+                      "images": [base64.b64encode(b.getvalue()).decode()]}]})
+    r.raise_for_status()
+    return r.json()["message"]["content"].strip()
+
+
+def thumb(im, dest: Path):
+    im = im.copy(); im.thumbnail((640, 640)); im.save(dest, "JPEG", quality=80)
+
+
+def describe(im) -> tuple[str, str]:
+    """Returns (text, warning)."""
+    text, warn = [], ""
+    try:
+        if c := caption(im):
+            text.append("画面：" + c)
+    except httpx.HTTPError as e:
+        warn = f"画面描述跳过（本地模型不可用：{type(e).__name__}）"
+    if t := ocr(im).strip():
+        text.append("画面文字：" + t)
+    return "\n".join(text), warn
+
+
+def frames(p: Path, duration: float, n=8):
+    n = max(1, min(n, int(duration // 4) + 1))
+    for i in range(n):
+        at = duration * (i + 0.5) / n
+        raw = run("ffmpeg", "-v", "error", "-nostdin", "-ss", f"{at:.2f}", "-i", f"file:{p}", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
+        if raw:
+            yield at, open_image(io.BytesIO(raw))[0]
+
+
+def voices() -> list[str]:
+    out = run("say", "-v", "?").decode()
+    return [m[1].strip() for l in out.splitlines() if (m := re.match(r"(.+?)\s+(zh_\w+|en_GB|en_US)\s+#", l))]
+
+
+def speak(text: str, voice: str, rate: int) -> bytes:
+    import tempfile
+    with _say, tempfile.TemporaryDirectory() as d:
+        src, out = Path(d) / "t.txt", Path(d) / "o.wav"
+        src.write_text(text)                       # via file: text can never be read as an option
+        run("say", "-v", voice, "-r", int(rate), "-f", src, "-o", out, "--data-format=LEI16@22050", timeout=60)
+        return out.read_bytes()
+
+
+# ---- live speech through the relay
+RELAY_VOICES = ["rex", "leo", "sal", "eve", "ara", "una"]
+
+
+class SpeechError(RuntimeError):
+    pass
+
+
+def _relay(s, path, **kw):
+    try:
+        r = httpx.post(config.v1(s["speech_url"]) + path, headers={"Authorization": f"Bearer {s['speech_key']}"},
+                       timeout=httpx.Timeout(60, connect=8), **kw)
+    except httpx.HTTPError as e:
+        raise SpeechError(f"连不上语音服务：{type(e).__name__}") from e
+    if r.status_code != 200:
+        raise SpeechError(f"语音服务返回 {r.status_code}：{r.text[:160]}")
+    return r
+
+
+def say(text: str) -> tuple[bytes, str]:
+    s = config.load()
+    if config.relay_speech(s):
+        r = _relay(s, "/tts", json={"text": text, "voice_id": s["speech_voice"], "language": "zh"})
+        return r.content, "audio/mpeg"
+    return speak(text, s["voice"], s["speech_rate"]), "audio/wav"
+
+
+def hear(p: Path, names=()) -> str:
+    """What was just said into the microphone."""
+    s = config.load()
+    if not config.relay_speech(s):
+        return "".join(x["text"] for x in transcribe(p, names))
+    import wave
+    pcm = _pcm(p)
+    if pcm is None:
+        return ""
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes((pcm * 32767).astype("<i2").tobytes())
+    return (_relay(s, "/stt", files={"file": ("voice.wav", b.getvalue(), "audio/wav")}, data={"language": "zh"}).json().get("text") or "").strip()

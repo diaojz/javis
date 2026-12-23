@@ -1,0 +1,93 @@
+"""Lay the memory vectors out as a 4-D star map: PCA of clusters plus the local shape of each cluster."""
+import re, threading
+import numpy as np
+import jieba.posseg as pos_tag
+from collections import Counter
+from .store import STOP, tokens
+
+MAX = 12000
+_lock = threading.Lock()
+
+
+def build(v) -> dict:
+    n = len(v.index)
+    ver = v.db.execute("SELECT coalesce(max(id),0) FROM chunks").fetchone()[0]
+    with _lock:
+        cached = getattr(v, "_atlas", None)
+        if cached and cached[0] == (n, ver):
+            return cached[1]
+        out = _build(v, n)
+        v._atlas = ((n, ver), out)
+        return out
+
+
+def _build(v, n):
+    step = max(1, -(-n // MAX))
+    rows = v.db.execute("SELECT id,vec,ts,kind,people,substr(text,1,400) t FROM chunks WHERE id%?=0 ORDER BY id", (step,)).fetchall()
+    if len(rows) < 3:
+        rows = v.db.execute("SELECT id,vec,ts,kind,people,substr(text,1,400) t FROM chunks LIMIT ?", (MAX,)).fetchall()
+    if len(rows) < 3:
+        return {"points": [], "clusters": [], "edges": [], "total": n}
+    from sklearn.cluster import MiniBatchKMeans
+    X = np.stack([np.frombuffer(r["vec"], np.float16) for r in rows]).astype(np.float32)
+    X = X - X.mean(0)
+    basis = np.linalg.svd(X if len(X) < 4000 else X[np.random.default_rng(0).choice(len(X), 4000, False)], full_matrices=False)[2][:min(32, len(X))]
+    P = X @ basis.T
+    k = int(np.clip(round((len(rows) / 9) ** 0.5), 2, 14))
+    km = MiniBatchKMeans(k, random_state=7, n_init=5, batch_size=1024).fit(P)
+    lab, C = km.labels_, km.cluster_centers_
+    c4 = _pca4(C)
+    c4 = c4 / (np.linalg.norm(c4, axis=1, keepdims=True) + 1e-6) * (0.55 + 0.45 * _unit(np.linalg.norm(c4, axis=1)))[:, None]
+    for _ in range(60):                             # push cluster centres apart so labels stay readable
+        d = c4[:, None] - c4[None]
+        r = np.linalg.norm(d, axis=2) + np.eye(k)
+        c4 = c4 + 0.03 * (d / r[..., None] * np.clip(0.75 - r, 0, None)[..., None]).sum(1)
+    pos = np.zeros((len(rows), 4), np.float32)
+    for c in range(k):
+        m = lab == c
+        loc = _pca4(P[m] - C[c])
+        pos[m] = c4[c] + loc / (np.percentile(np.abs(loc), 95) + 1e-6) * (0.13 + 0.17 * (m.sum() / len(rows)) ** 0.5)
+    pos = np.clip(pos / (np.percentile(np.linalg.norm(pos[:, :3], axis=1), 97) + 1e-6), -1.8, 1.8)
+
+    df, tf = Counter(), [Counter() for _ in range(k)]
+    names = {t for r in rows for p in (r["people"] or "").split("\t") for t in tokens(p)}
+    for r, c in zip(rows, lab):
+        ws = {t for t in tokens(re.sub(r"https?://\S+", "", r["t"])) if len(t) > 1 and t not in STOP and t not in names and not t[0].isdigit() and not any(ch.isdigit() for ch in t)}
+        df.update(ws); tf[c].update(ws)
+    size = Counter(lab.tolist())
+    clusters = []
+    for c in range(k):
+        score = {t: f / size[c] * np.log(1 + len(rows) / df[t]) for t, f in tf[c].items() if f > 1 or size[c] < 6}
+        top = []
+        for t in sorted(score, key=score.get, reverse=True)[:60]:
+            flag = next(iter(pos_tag.cut(t))).flag
+            if (flag[0] == "n" or flag in ("vn", "eng", "j", "l", "i")) and not any(t in x or x in t for x in top):
+                top.append(t)
+            if len(top) == 3:
+                break
+        clusters.append({"label": " · ".join(top) or f"星群 {c + 1}", "count": size[c], "center": pos[lab == c].mean(0).round(4).tolist()})
+
+    edges = []
+    sub = np.arange(len(rows)) if len(rows) <= 2500 else np.random.default_rng(1).choice(len(rows), 2500, False)
+    Q = P[sub] / (np.linalg.norm(P[sub], axis=1, keepdims=True) + 1e-6)
+    sim = Q @ Q.T
+    np.fill_diagonal(sim, -1)
+    for i, js in enumerate(np.argsort(-sim, axis=1)[:, :2]):
+        for j in js:
+            if sim[i, j] > 0.55:
+                edges.append(tuple(sorted((int(sub[i]), int(sub[j])))))
+    kinds = sorted({r["kind"] for r in rows})
+    return {"total": n, "kinds": kinds, "clusters": clusters, "edges": sorted(set(edges)),
+            "points": [[r["id"], *p.round(4).tolist(), int(c), r["ts"], kinds.index(r["kind"])] for r, p, c in zip(rows, pos, lab)]}
+
+
+def _unit(x):
+    return (x - x.min()) / (np.ptp(x) + 1e-6)
+
+
+def _pca4(X):
+    X = X - X.mean(0)
+    _, _, Vt = np.linalg.svd(X, full_matrices=False)
+    Y = X @ Vt[:4].T
+    Y = np.pad(Y, ((0, 0), (0, 4 - Y.shape[1])))
+    return Y / (np.abs(Y).max(0) + 1e-6)

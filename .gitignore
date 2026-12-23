@@ -1,0 +1,32 @@
+# Runtime data, models & backups
+data/
+models/
+*.jarvis
+.private/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / Web
+node_modules/
+dist/
+web/dist/
+web/public/mp/
+
+# Build & logs
+.build/
+build/
+*.log
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & IDEs
+.DS_Store
+.vscode/
+.idea/

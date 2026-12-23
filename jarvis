@@ -1,0 +1,24 @@
+#!/bin/bash
+# ./jarvis setup | start | <命令>（./jarvis --help 查看）
+set -e
+cd "$(dirname "${BASH_SOURCE[0]}")"
+PORT="${JARVIS_PORT:-8787}"
+case "${1:-start}" in
+  setup)
+    command -v uv >/dev/null || { echo "缺少 uv：brew install uv"; exit 1; }
+    command -v ffmpeg >/dev/null || { echo "缺少 ffmpeg：brew install ffmpeg"; exit 1; }
+    uv sync --python 3.12; (cd web && npm install); .venv/bin/python -m server.setup_models; (cd web && npm run build)
+    echo "完成，运行 ./jarvis start" ;;
+  start)
+    [ -d web/dist ] && [ -x .venv/bin/python ] || "$0" setup
+    if curl -s --noproxy '*' -m 2 "http://127.0.0.1:$PORT/api/system" | grep -q '"personas"'; then
+      echo "JARVIS 已在运行"; [ -n "$JARVIS_NO_OPEN" ] || open "http://127.0.0.1:$PORT"; exit 0
+    fi
+    if command -v ollama >/dev/null && ! curl -s --noproxy '*' -m 2 http://127.0.0.1:11434/api/tags >/dev/null; then
+      nohup ollama serve >/dev/null 2>&1 &
+    fi
+    [ -n "$JARVIS_NO_OPEN" ] || (for _ in $(seq 60); do sleep 0.5; curl -s --noproxy '*' -m 1 "http://127.0.0.1:$PORT/api/system" >/dev/null && { open "http://127.0.0.1:$PORT"; break; }; done) &
+    echo "JARVIS → http://127.0.0.1:$PORT  （Ctrl+C 退出）"
+    exec .venv/bin/python -m server.app ;;
+  *) exec .venv/bin/python -m server.cli "$@" ;;
+esac

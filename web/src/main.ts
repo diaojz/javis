@@ -1,0 +1,328 @@
+import './style.css'
+import { chat, del, get, patch, post, raw, KIND } from './api'
+import type { Atlas, Job, Memory, Mode, Stats, System, Turn } from './api'
+import { act, clock, h, modal, num, toast } from './dom'
+import { Galaxy } from './galaxy'
+import { Hands } from './hands'
+import { Hud } from './hud'
+import { PANELS, restoreDialog } from './panels'
+import type { Ctx } from './panels'
+import { record, Speaker } from './voice'
+import type { Recording } from './voice'
+
+const app = document.getElementById('app')!
+const NONE: Stats = { chunks: 0, chars: 0, first: null, last: null, docs: 0, messages: 0, people: 0, kinds: {}, months: [], bytes: 0, people_top: [], inbox: '' }
+let sky: Galaxy
+try { sky = new Galaxy(document.getElementById('sky') as HTMLCanvasElement, document.getElementById('labels')!) }
+catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebGL，星图无法显示。请开启硬件加速后重试。')); throw e }
+
+const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
+const energy = (v: number) => { sky.setEnergy(v); hud.energy(v) }
+let mode: Mode = 'jarvis', aloud = localStorage.getItem('aloud') !== '0', panel = '', panelTurn = 0
+let answering: AbortController | null = null, rec: Recording | null = null, pollTimer = 0, stale = false
+
+const ctx: Ctx = {
+  sys: null as unknown as System, pid: '', persona: null as unknown as Ctx['persona'], stats: NONE, jobs: [], sky,
+  open: id => void openMemory(id), show, upload, poll, refresh, reboot: boot, say: t => speaker.line(t),
+}
+
+// ---------------------------------------------------------------- shell
+const who = h('button', { class: 'who', type: 'button', 'aria-haspopup': 'dialog', onclick: switcher })
+const facts = h('p', { class: 'facts' })
+const llm = h('button', { class: 'llm', type: 'button', onclick: () => show('settings') })
+const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => panel === k ? hide() : show(k) }, name)))
+const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
+const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
+const send = h('button', { type: 'submit', class: 'send' }, '发送')
+const mic = h('button', { type: 'button', class: 'ghost mic', onclick: listen }, '说话')
+const voiceBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': String(aloud), onclick: () => {
+  aloud = !aloud; localStorage.setItem('aloud', aloud ? '1' : '0'); voiceBtn.setAttribute('aria-pressed', String(aloud)); if (!aloud) speaker.stop()
+} }, '朗读')
+const handBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', onclick: act(async () => {
+  if (hands.on) hands.stop()
+  else { camBox.hidden = false; camState.textContent = '正在启动手势模型'; try { await hands.start() } finally { camBox.hidden = !hands.on } }
+  camBox.hidden = !hands.on; handBtn.setAttribute('aria-pressed', String(hands.on))
+}) }, '手势')
+const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对象' },
+  (['jarvis', 'twin'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m; void history().catch(oops) } } })))
+const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventDefault(); if (answering) answering.abort(); else void ask(input.value) } },
+  h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空')), input,
+  h('div', { class: 'row' }, mic, voiceBtn, handBtn, h('span', { class: 'grow' }), send))
+const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
+const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
+const talk = h('section', { class: 'talk' }, log, form)
+const video = h('video', { muted: true, playsinline: true }), camState = h('span')
+const camBox = h('div', { class: 'cam', hidden: true }, video, camState)
+const tip = h('div', { class: 'tip', hidden: true })
+const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
+const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm)), nav, talk, drawer, camBox, tip, dropHint]
+const hands = new Hands(video, sky, s => { if (camState.textContent !== s) camState.textContent = s })
+const oops = (e: Error) => toast(e.message, true)
+
+const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px' }
+input.addEventListener('input', grow)
+input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!answering) void ask(input.value) } })
+speaker.onlevel = energy
+speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + e.message, true) }
+
+function insets() {
+  const wide = innerWidth > 900, w = innerWidth > 1180 ? 384 : 330
+  const left = wide ? (drawer.hidden ? 130 : w + 140) : 0, right = wide && !talk.hidden ? w + 40 : 0, bottom = wide || talk.hidden ? 0 : innerHeight * 0.5
+  sky.setInset(left, right, bottom); hud.layout(left, right, bottom)
+}
+addEventListener('resize', insets)
+
+// ---------------------------------------------------------------- boot
+async function boot() {
+  const s = ctx.sys = await get<System>('/system')
+  answering?.abort(); speaker.stop(); hide()
+  const p = s.personas.find(x => x.id === s.active)
+  if (!p) return welcome()
+  ctx.pid = p.id; ctx.persona = p; ctx.jobs = []; stale = false
+  document.documentElement.style.setProperty('--hue', String(p.hue))
+  app.replaceChildren(...shell)
+  talk.hidden = false; insets()
+  who.textContent = p.name
+  llm.textContent = s.llm.fallback ? '云端 API 还没填密钥，暂用本机模型' : s.llm.ok ? `${s.llm.model} · ${s.llm.local ? '本机运行' : '云端'}` : `模型 ${s.llm.model || '未设置'} 不可用，去设置`
+  llm.classList.toggle('bad', !s.llm.ok || s.llm.fallback)
+  hud.set({ 模型: s.llm.model, 语音: s.speech.relay ? `云端 ${s.settings.speech_voice}` : '本机' })
+  modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = `${p.name}的分身`
+  await refresh()
+  await history()
+  await poll()
+}
+
+async function refresh() {
+  const pid = ctx.pid
+  const [st, at] = await Promise.all([get<Stats>(`/p/${pid}/stats`), get<Atlas>(`/p/${pid}/atlas`)])
+  if (pid !== ctx.pid) return
+  ctx.stats = st
+  const y = (t: number | null) => t ? new Date(t * 1000).getFullYear() : ''
+  facts.textContent = st.chunks ? `${num(st.chunks)} 段记忆${st.first ? `，${y(st.first)} 至 ${y(st.last)}` : ''}` : '还没有记忆'
+  sky.load(at, ctx.persona.hue)
+  hud.months(st.months); hud.set({ 记忆: `${num(st.chunks)} 段`, 人物: `${num(ctx.stats.people)} 位` })
+}
+
+async function poll() {
+  clearTimeout(pollTimer)
+  const pid = ctx.pid
+  if (!pid) return
+  let busy = false
+  try {
+    const js = await get<Job[]>(`/p/${pid}/jobs`)
+    if (pid !== ctx.pid) return
+    const before = new Map(ctx.jobs.map(j => [j.id, j.state]))
+    for (const j of js) if (j.state !== before.get(j.id) && ['done', 'failed'].includes(j.state) && (before.has(j.id) || Date.now() / 1000 - j.created < 20)) {
+      if (j.chunks) stale = true
+      if (j.state === 'failed') toast(`${j.name}：${j.error}`, true)
+    }
+    ctx.jobs = js
+    busy = js.some(j => j.state === 'running' || j.state === 'queued')
+    dispatchEvent(new Event('jarvis:jobs'))
+    if (stale && !busy) { stale = false; await refresh() }
+  } catch { /* the next tick tries again */ }
+  if (pid === ctx.pid) { clearTimeout(pollTimer); pollTimer = window.setTimeout(poll, busy ? 1000 : 6000) }
+}
+
+function welcome() {
+  ctx.pid = ''; clearTimeout(pollTimer)
+  sky.load({ total: 0, clusters: [], edges: [], points: [] }, 190); sky.setInset(0, 0, 0); hud.months([]); hud.clear(); hud.layout(0, 0, 0)
+  const name = h('input', { maxlength: 60, autocomplete: 'off' }), bio = h('textarea', { rows: 3, maxlength: 2000 })
+  app.replaceChildren(h('main', { class: 'welcome' },
+    h('h1', {}, '把你的记忆交给 JARVIS'),
+    h('p', {}, '聊天、日记、照片和录音会变成一片可以对话的星图。数据都存在这台电脑上。'),
+    h('form', { onsubmit: (e: Event) => e.preventDefault() },
+      h('label', { class: 'field' }, h('span', {}, '你的名字'), name), h('label', { class: 'field' }, h('span', {}, '简单介绍（可不填）'), bio),
+      h('button', { onclick: act(async () => {
+        if (!name.value.trim()) throw new Error('先填一个名字')
+        await post('/personas', { name: name.value.trim(), bio: bio.value }); await boot(); show('feed')
+      }) }, '开始')),
+    h('div', { class: 'row' },
+      h('button', { class: 'ghost', type: 'button', onclick: act(async () => { await post('/personas/demo'); await boot() }) }, '先看虚构的示例人物'),
+      h('button', { class: 'ghost', type: 'button', onclick: () => restoreDialog(boot) }, '从备份恢复'))))
+}
+
+function switcher() {
+  const name = h('input', { maxlength: 60, placeholder: '名字', 'aria-label': '新人物的名字' })
+  const m = modal('切换人物', h('div', { class: 'list' }, ctx.sys.personas.map(p => h('button', { type: 'button', class: 'person', 'aria-current': p.id === ctx.pid ? 'true' : null, onclick: act(async () => {
+    m.close(); await patch('/settings', { active: p.id }); await boot()
+  }) }, h('span', { class: 'name' }, p.name), h('span', { class: 'step' }, p.bio.slice(0, 40))))),
+    h('h3', {}, '新建人物'), h('form', { class: 'row', onsubmit: (e: Event) => e.preventDefault() }, name, h('button', { onclick: act(async () => {
+      if (!name.value.trim()) return
+      await post('/personas', { name: name.value.trim(), hue: Math.floor(Math.random() * 360) }); m.close(); await boot(); show('feed')
+    }) }, '新建')))
+}
+
+// ---------------------------------------------------------------- drawer
+function show(k: string, arg?: string) {
+  const my = ++panelTurn, [name, fn] = PANELS[k]
+  panel = k; drawer.hidden = false; drawerTitle.textContent = name; drawerBody.replaceChildren(); drawerBody.scrollTop = 0
+  nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)))
+  insets()
+  const box = h('div', { class: 'panel' })
+  drawerBody.append(box)
+  Promise.resolve(fn(ctx, box, () => my === panelTurn, arg)).catch(oops)
+}
+function hide() {
+  if (panel) sky.highlight(null)
+  panelTurn++; panel = ''; drawer.hidden = true
+  document.documentElement.style.setProperty('--hue', String(ctx.persona?.hue ?? 190))
+  nav.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false'))
+  insets()
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && panel && !document.querySelector('dialog[open]')) hide() })
+
+// ---------------------------------------------------------------- memories
+async function openMemory(id: number) {
+  try {
+    const m = await get<Memory>(`/p/${ctx.pid}/chunk/${id}`), src = `/api/p/${ctx.pid}/media/${m.doc}`, at = m.offset ? `#t=${m.offset}` : ''
+    modal(m.title || '记忆',
+      h('p', { class: 'hint' }, [KIND[m.kind] ?? m.kind, clock(m.ts), m.people.join('、')].filter(Boolean).join(' · ')),
+      m.media && m.kind === 'image' ? h('img', { class: 'media', src: m.thumb ? `/api/p/${ctx.pid}/thumb/${m.id}` : src, alt: m.title }) : null,
+      m.media && m.kind === 'video' ? h('video', { class: 'media', src: src + at, controls: true, preload: 'metadata' }) : null,
+      m.media && m.kind === 'voice' ? h('audio', { class: 'media', src: src + at, controls: true, preload: 'metadata' }) : null,
+      h('p', { class: 'fulltext' }, m.text))
+  } catch (e) { oops(e as Error) }
+}
+sky.onpick = id => { tip.hidden = true; void openMemory(id) }
+sky.oncluster = c => sky.highlight(sky.cluster(c))
+let tipId: number | null = null
+sky.onhover = (id, x, y) => {
+  if (id === null || !ctx.pid) { tipId = null; tip.hidden = true; return }
+  tip.style.transform = `translate(${Math.min(x + 14, innerWidth - 280)}px,${Math.min(y + 14, innerHeight - 110)}px)`
+  if (id === tipId) return
+  tipId = id; tip.hidden = true
+  setTimeout(async () => {
+    if (tipId !== id) return
+    const m = await get<Memory>(`/p/${ctx.pid}/chunk/${id}`).catch(() => null)
+    if (m && tipId === id) { tip.replaceChildren(h('span', { class: 'meta' }, `${KIND[m.kind] ?? m.kind} · ${clock(m.ts)}`), h('span', {}, m.text.slice(0, 90))); tip.hidden = false }
+  }, 90)
+}
+
+// ---------------------------------------------------------------- conversation
+/** Turn "[2]" and "[1, 3]" into buttons that open the memory behind them. */
+function cited(text: string, ids: number[]): Node[] {
+  const out: Node[] = []
+  let at = 0
+  text = text.replace(/\*\*/g, '')
+  for (const m of text.matchAll(/\s?\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g)) {
+    out.push(document.createTextNode(text.slice(at, m.index)))
+    for (const n of m[1].split(/\D+/).map(Number)) if (ids[n - 1] !== undefined) out.push(h('button', { type: 'button', class: 'cite', 'aria-label': `查看依据 ${n}`, onclick: () => { sky.highlight(ids); void openMemory(ids[n - 1]) } }, n))
+    at = m.index + m[0].length
+  }
+  out.push(document.createTextNode(text.slice(at)))
+  return out
+}
+const bubble = (role: Turn['role'], ...kids: (Node | string)[]) => h('div', { class: 'turn ' + role }, ...kids)
+const bottom = () => { log.scrollTop = log.scrollHeight }
+
+async function history() {
+  answering?.abort(); speaker.stop()
+  const pid = ctx.pid, m = mode
+  modes.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === m)))
+  input.placeholder = m === 'twin' ? `和${ctx.persona.name}的分身聊聊` : '问问你的记忆，或说「记住……」'
+  const ts = await get<Turn[]>(`/p/${pid}/dialog?mode=${m}`)
+  if (pid !== ctx.pid || m !== mode) return
+  log.replaceChildren(...ts.map(t => bubble(t.role, ...(t.role === 'user' ? [t.text] : cited(t.text, t.sources)))))
+  if (!ts.length) intro()
+  bottom()
+}
+
+function intro() {
+  if (!ctx.stats.chunks) {
+    log.append(h('div', { class: 'intro' }, h('p', {}, '这里还没有记忆。导入一份聊天记录或日记，就可以开始提问。'), h('button', { type: 'button', onclick: () => show('feed') }, '导入资料')))
+    return
+  }
+  const friend = ctx.stats.people_top.find(p => !p.self)?.name
+  const qs = mode === 'twin' ? ['最近在忙什么？', '什么事会让你真正开心？', '讲一件你后悔的事'] : ['我这几年最大的变化是什么？', friend ? `我和${friend}平时都聊什么？` : '我经常提到谁？', '我答应过自己哪些事还没做到？']
+  log.append(h('div', { class: 'intro' }, qs.map(q => h('button', { type: 'button', class: 'ghost', onclick: () => void ask(q) }, q))))
+}
+
+function clearLog() {
+  const m = modal('清空对话？', h('p', {}, '只删除当前这组聊天内容，导入的记忆不受影响。'), h('div', { class: 'row end' }, h('button', { class: 'danger', onclick: act(async () => {
+    answering?.abort(); await del(`/p/${ctx.pid}/dialog?mode=${mode}`); m.close(); await history()
+  }) }, '清空')))
+}
+
+async function ask(raw: string) {
+  const text = raw.trim()
+  if (!text || answering) return
+  speaker.stop()
+  const my = answering = new AbortController(), pid = ctx.pid
+  const body = h('div', { class: 'answer' }), status = h('p', { class: 'hint' }, '正在翻找记忆'), out = bubble('assistant', body, status)
+  log.querySelector('.intro')?.remove()
+  log.append(bubble('user', text), out)
+  input.value = ''; grow(); send.textContent = '停止'; bottom(); energy(0.35)
+  let full = '', ids: number[] = [], saved = false, drawn = 0
+  const draw = () => {
+    drawn = 0
+    const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80
+    body.replaceChildren(...cited(full, ids))
+    if (stick) bottom()
+  }
+  try {
+    for await (const [ev, d] of chat(pid, text, mode, my.signal)) {
+      if (ev === 'recall') {
+        ids = d.hits.map((x: Memory) => x.id)
+        status.textContent = ids.length ? `想起 ${ids.length} 段记忆，用时 ${Math.round(d.ms)} 毫秒` : '没有找到相关记忆'
+        sky.highlight(ids); hud.set({ 检索: `${ids.length} 段 / ${Math.round(d.ms)} ms` })
+      } else if (ev === 'token') {
+        full += d
+        if (aloud) speaker.push(d)
+        drawn ||= requestAnimationFrame(draw)
+      } else if (ev === 'done') hud.set({ 首字: `${(d.first_ms / 1000).toFixed(1)} s` })
+      else if (ev === 'memory') { saved = true; toast('已记住') }
+      else if (ev === 'error') out.append(h('p', { class: 'warn' }, d.message))
+    }
+    if (aloud) speaker.flush()
+  } catch (e) {
+    speaker.stop()
+    out.append(h('p', { class: 'warn' }, (e as Error).name === 'AbortError' ? '已停止，这次回答没有存进对话记录' : (e as Error).message))
+  }
+  cancelAnimationFrame(drawn); draw()
+  if (answering === my) { answering = null; send.textContent = '发送'; energy(0) }
+  if (saved && pid === ctx.pid) await refresh().catch(oops)
+}
+
+async function listen() {
+  if (rec) return rec.stop()
+  speaker.stop(); mic.disabled = true
+  try {
+    rec = await record(v => { mic.style.setProperty('--level', String(v)); energy(v) })
+    mic.disabled = false; mic.classList.add('live'); mic.textContent = '说完了'
+    void rec.ended.then(() => { mic.disabled = true; mic.classList.remove('live'); mic.textContent = '转写中' })
+    const t = await rec.text
+    if (t) { if (answering) { input.value = t; grow() } else void ask(t) } else toast('没有听到人声')
+  } catch (e) { oops(e as Error) }
+  rec = null; mic.disabled = false; mic.classList.remove('live'); mic.textContent = '说话'
+}
+
+// ---------------------------------------------------------------- files
+async function upload(files: File[]) {
+  const pid = ctx.pid
+  if (!pid || !files.length) return
+  toast(`正在上传 ${files.length} 个文件`)
+  for (const f of files) {
+    const d = new FormData()
+    d.append('files', f)
+    try { await raw('POST', `/p/${pid}/files`, d) } catch (e) { toast(`${f.name}：${(e as Error).message}`, true) }
+    if (pid === ctx.pid) await poll()
+  }
+}
+const hasFiles = (e: DragEvent) => !!ctx.pid && !!e.dataTransfer?.types.includes('Files')
+addEventListener('dragover', e => { e.preventDefault(); dropHint.hidden = !hasFiles(e) })
+addEventListener('dragleave', e => { if (!e.relatedTarget) dropHint.hidden = true })
+addEventListener('drop', e => {
+  e.preventDefault(); dropHint.hidden = true
+  if (!hasFiles(e)) return
+  const items = [...e.dataTransfer!.items].filter(i => i.kind === 'file')
+  const files = items.filter(i => !i.webkitGetAsEntry()?.isDirectory).map(i => i.getAsFile()!).filter(Boolean)
+  if (files.length < items.length) toast('文件夹请用「导入文件夹」填写路径', true)
+  if (panel !== 'feed') show('feed')
+  void upload(files)
+})
+
+hud.intro()
+boot().catch(e => {
+  app.replaceChildren(h('main', { class: 'welcome' }, h('h1', {}, 'JARVIS 没有启动成功'), h('p', {}, e.message), h('button', { type: 'button', onclick: () => location.reload() }, '重试')))
+})

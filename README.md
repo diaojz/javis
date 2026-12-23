@@ -1,0 +1,104 @@
+# JARVIS
+
+本地优先的个人记忆与数字分身智能体。支持多人物隔离、多模态资料导入、本地向量检索与重排、3D 记忆星图可视化、语音交互、手势控制，以及加密备份恢复。
+
+## 特性
+
+- **本地优先与隐私保护**：所有原始资料、向量索引、设置文件均存储在本地 `data/` 目录；HTTP 服务仅监听 `127.0.0.1`，拦截跨域请求。
+- **多人物与双模式对话**：支持创建多个独立人物（Persona），可切换「JARVIS 助手」与「本人分身」两种对话模式。
+- **多源资料导入**：
+  - 文本 / Markdown / PDF / DOCX / XLSX / HTML / 聊天记录 / 压缩包
+  - 图片（macOS 原生 OCR + 可选本机模型画面描述）
+  - 音视频（macOS `mlx-whisper` 本地转写）
+  - macOS 本机数据连接（iMessage、通话记录、Chrome 历史，按需手动触发）
+  - 内置虚构演示人物与模拟数据，零门槛体验
+- **本地混合检索**：`fastembed`（`bge-small-zh`）+ `usearch` 向量索引 + `jieba` 分词 + `bge-reranker-base` 重排。
+- **3D 记忆星图与交互**：基于 Three.js + GSAP 的交互式星图，支持 MediaPipe 摄像头手势操作与本地/云端语音问答。
+- **灵活的模型接入**：支持任意 OpenAI 兼容 API，或完全离线的本机 Ollama。
+- **加密备份**：一键导出/恢复 AES-GCM 加密的 `.jarvis` 人物备份包。
+
+## 环境要求
+
+- macOS（推荐 Apple Silicon，完整支持 `mlx-whisper` 与 `ocrmac`；其他系统可运行核心文本与检索功能）
+- Python `3.12` + [uv](https://docs.astral.sh/uv/)
+- Node.js（用于构建 `web/` 前端）
+- `ffmpeg`（音视频处理）
+- 可选：[Ollama](https://ollama.com/)（完全离线运行对话模型）
+
+## 快速开始
+
+### 1. 安装依赖与预下载本地模型
+
+```bash
+./jarvis setup
+```
+
+该命令会自动执行：
+1. `uv sync --python 3.12` 安装后端依赖
+2. `cd web && npm install` 安装前端依赖
+3. 下载本地向量、重排、语音识别（macOS）和手势模型到 `models/` 与 `web/public/mp/`
+4. 构建前端静态资源到 `web/dist/`
+
+### 2. 启动服务
+
+```bash
+./jarvis start
+```
+
+默认监听 `http://127.0.0.1:8787` 并自动打开浏览器（macOS 也可直接双击 `JARVIS.command`）。
+
+可通过环境变量自定义：
+
+- `JARVIS_PORT`：自定义端口（默认 `8787`）
+- `JARVIS_DATA`：自定义数据目录（默认 `./data`）
+- `JARVIS_NO_OPEN=1`：启动时不自动打开浏览器
+
+### 3. 配置模型
+
+在网页端右上角进入「设置」：
+- **OpenAI 兼容 API**：填写 `base_url`、模型名与 API Key（未填 Key 时自动回退到本机 Ollama）。
+- **本机 Ollama**：切换为「本机 Ollama」并选择已拉取的模型。
+
+## 命令行工具
+
+服务运行后，可通过 `./jarvis <命令>` 管理人物与记忆：
+
+```bash
+./jarvis status                      # 查看模型状态、人物与记忆量
+./jarvis new 名字 --alias 昵称1 昵称2  # 新建人物
+./jarvis use 名字                     # 切换当前人物
+./jarvis import ./notes ./chat.txt   # 导入文件或目录
+./jarvis note "记下一条想法"          # 快速记录文字
+./jarvis search "关键词"              # 检索记忆
+./jarvis ask "总结一下最近的想法"     # 向 JARVIS 提问（加 --twin 切换分身模式）
+./jarvis people --me 本人昵称         # 查看聊天人物并标记本人
+./jarvis mock                        # 注入模拟销售场景数据（--clear 清除）
+```
+
+## 目录结构
+
+```text
+.
+├── jarvis              # 统一入口脚本（setup / start / CLI）
+├── JARVIS.command      # macOS 双击启动脚本
+├── pyproject.toml      # Python 依赖配置（uv）
+├── server/             # FastAPI 后端、检索、解析、媒体与 CLI
+│   ├── app.py          # HTTP API 与安全中间件
+│   ├── brain.py        # LLM 调用与对话/画像生成
+│   ├── store.py        # SQLite + usearch 向量存储与混合检索
+│   ├── ingest.py       # 异步导入队列与本机数据源接入
+│   ├── parsers.py      # 多格式文档与聊天记录解析
+│   ├── media.py        # 语音识别、朗读与图像/视频理解
+│   ├── atlas.py        # 记忆星图聚合
+│   ├── pack.py         # .jarvis 加密导出与恢复
+│   ├── config.py       # 路径与默认配置
+│   ├── cli.py          # 命令行客户端
+│   ├── demo.py         # 虚构演示人物
+│   └── mock.py         # 模拟场景数据
+├── web/                # Vite + TypeScript + Three.js 前端
+└── tests/              # 测试目录
+```
+
+## 开源协议
+
+[MIT License](LICENSE)
