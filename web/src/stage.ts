@@ -13,6 +13,7 @@ import { clamp, Spring } from './spring'
 import { ORIGIN, Tree } from './tree'
 import type { Form, Voice } from './tree'
 import type { Face, Look } from './face'
+import type { Cue, Tune } from './sfx'
 import type { Suit } from './suit'
 
 export interface Part { key: string; name: string }
@@ -25,6 +26,8 @@ export class Stage {
   onlit: (on: boolean) => void = () => {}
   onlabel: (t: Target) => void = () => {}
   onready: () => void = () => {}
+  /** The picture makes a noise. */
+  oncue: (k: Cue, tune?: Tune) => void = () => {}
   readonly tree = new Tree()
   readonly calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   readonly pace: Pace
@@ -109,7 +112,7 @@ export class Stage {
     this.refill()
     this.hover = null
     this.topic = -1; this.close = []; this.screenAt = -1e9; this.screen = new Float32Array(a.points.length * 3)
-    if (fresh) { this.born = this.calm ? 1 : this.begun ? 0.25 : 0; this.hurry = 1 } else { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
+    if (fresh) { this.born = this.calm ? 1 : this.begun ? 0.25 : 0; this.hurry = 1; if (this.want === 'tree' && a.points.length) this.oncue('grow') } else { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
     if (!this.begun) { this.begun = true; this.resize() }
     this.pace.poke(5000)
     this.onlit(false)
@@ -121,12 +124,12 @@ export class Stage {
       const { Suit } = await import('./suit'), s = this.suit ?? new Suit(this.tree, this.gl)
       this.suit = s
       try { await s.ready } catch { this.suit = null; this.want = 'tree'; throw new Error('战甲模型加载失败，刷新页面再试') }
-      s.setVoice(this.voice); s.setFace(...this.mask); s.up = this.visorUp
+      s.setVoice(this.voice); s.setFace(...this.mask); s.up = this.visorUp; s.oncue = (k, tune) => this.oncue(k, tune)
     }
     if (this.want !== f || this.tree.form === f) return           // changed again while loading
     const t = this.tree, u = t.u, lit = u.uFocus.value > 0.5 || this.tween.some(x => x.u === u.uFocus && x.to === 1) ? t.data.points.filter((_, i) => t.hot[i]).map(p => p[0]) : []
     t.form = f; this.scene.remove(this.suit!.group)
-    if (f === 'suit') { this.scene.add(this.suit!.group); this.suit!.assemble(this.yaw) }
+    if (f === 'suit') { this.scene.add(this.suit!.group); this.suit!.assemble(this.yaw) } else this.oncue('bloom')
     if (this.begun) {
       t.load(t.data, this.hue); this.close = []; this.screenAt = -1e9
       this.stop(u.uFocus, 0)
@@ -175,7 +178,7 @@ export class Stage {
       u.uQuery.value = 0; u.uArrive.value = 0
       this.ease(u.uQuery, 1.25, 2.4, k => k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) ** 2)
       this.ease(u.uArrive, 1, 2.4, k => clamp((k - 0.62) / 0.2))
-      this.wave(ORIGIN, 0.5)
+      this.wave(ORIGIN, 0.5); this.oncue(this.tree.form === 'suit' ? 'scan' : 'recall')
     } else if (n) { this.stop(u.uQuery, 2); this.stop(u.uArrive, 1) }
     this.onlit(n > 0)
     return n
@@ -213,13 +216,14 @@ export class Stage {
   turnFourth(d: number) { this.pace.poke(); this.fourth.v += d * 9 }
   zoom(f: number) { this.pace.poke(); this.homing = false; this.zoomed.to = clamp(this.zoomed.to * f, 0.3, 1.8) }
   explode(to: 0 | 1) {
-    if (this.tree.apart.to !== to) this.wave(ORIGIN, 0.8)
+    // The visor of the suit makes its own noise when it moves.
+    if (this.tree.apart.to !== to) { this.wave(ORIGIN, 0.8); if (this.tree.form === 'tree') this.oncue(to ? 'open' : 'close') }
     this.pace.poke(); this.tree.apart.w = 5.6; this.tree.apart.to = to; this.vm.x = this.vm.y = 0; if (!to) { this.mYaw.to = Math.round(this.mYaw.x / (2 * Math.PI)) * 2 * Math.PI; this.mPitch.to = 0 }
   }
   /** The topic next to the one we are at. */
   next(by: number) { const r = this.tree.ring, k = r.indexOf(this.topic); return r.length ? r[k < 0 ? (by > 0 ? 0 : r.length - 1) : (k + by + r.length) % r.length] : -1 }
   /** Light spreads from one memory. */
-  ripple(id: number) { const i = this.tree.where(id); if (i !== undefined) this.wave(this.tree.at(i, this.v)) }
+  ripple(id: number) { const i = this.tree.where(id); if (i === undefined) return; this.wave(this.tree.at(i, this.v)); this.oncue(this.tree.form === 'suit' ? 'blip' : 'bell', { n: id, pan: this.project(this.tree.at(i, this.v)).x / innerWidth * 1.4 - 0.7 }) }
   /** Walk up to a topic. */
   visit(c: number) {
     const h = this.tree.homes[c]

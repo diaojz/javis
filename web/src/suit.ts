@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import type { Face, Look } from './face'
 import { HEART } from './glsl'
 import { clamp, smooth, Spring } from './spring'
+import type { Cue, Tune } from './sfx'
 import type { Tree, Voice } from './tree'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
@@ -14,7 +15,7 @@ const SIZE = 0.88, HINGE = V(0, 0.10, -0.06)
 const FROM: Record<string, [THREE.Vector3, number]> = {
   back: [V(0, 0, -1.6), 0], crown: [V(0, 1.5, -0.5), 0.12], side_l: [V(-1.5, 0, 0), 0.24], side_r: [V(1.5, 0, 0), 0.24], ear_l: [V(-2.2, 0, 0), 0.4], ear_r: [V(2.2, 0, 0), 0.4],
 }
-interface Plate { node: THREE.Object3D; base: THREE.Vector3; from: THREE.Vector3; late: number }
+interface Plate { node: THREE.Object3D; base: THREE.Vector3; from: THREE.Vector3; late: number; home: boolean }
 
 /** The red and gold helmet in the middle of the memories. The visor opens; behind it is a light, or a face. */
 export class Suit {
@@ -22,6 +23,9 @@ export class Suit {
   readonly ready: Promise<void>
   /** Keep the visor up even when the functions are folded away. */
   up = false
+  /** Called on the very frame in which something in the picture makes a noise. */
+  oncue: (k: Cue, tune?: Tune) => void = () => {}
+  private begun = false; private shut = false; private lit = false; private raised = false
   private head = new THREE.Group(); private visor = new THREE.Group(); private inside = new THREE.Group()
   private plates: Plate[] = []
   private built = new Spring(0, 2.6); private lift = new Spring(0, 5.2); private power = new Spring(0, 8); private turn = new Spring(0.15, 3)
@@ -56,7 +60,7 @@ export class Suit {
       const m = o.name === 'eyes' ? this.eyes : o.name === 'inner' ? dark : o.name === 'face' || o.name === 'jaw' ? gold : red
       o.traverse(c => { if ((c as THREE.Mesh).isMesh) { (c as THREE.Mesh).material = m; c.frustumCulled = false } })
       if (o.name === 'eyes' || o.name === 'face' || o.name === 'jaw') { o.position.sub(HINGE); this.visor.add(o) }
-      else { this.head.add(o); const f = FROM[o.name]; if (f) this.plates.push({ node: o, base: o.position.clone(), from: f[0], late: f[1] }) }
+      else { this.head.add(o); const f = FROM[o.name]; if (f) this.plates.push({ node: o, base: o.position.clone(), from: f[0], late: f[1], home: false }) }
     }
     this.built.to = 1
   }
@@ -89,7 +93,7 @@ void main(){ float d=length(vP), a=atan(vP.y,vP.x)/6.28318; if(d>1.0) discard; f
   }
 
   /** Put the helmet together again, plate by plate. */
-  assemble(yaw: number) { this.built.jump(0); this.built.to = this.plates.length ? 1 : 0; this.lift.jump(0); this.facing.jump(yaw) }
+  assemble(yaw: number) { this.built.jump(0); this.built.to = this.plates.length ? 1 : 0; this.lift.jump(0); this.facing.jump(yaw); this.begun = this.shut = this.lit = this.raised = false; for (const p of this.plates) p.home = false }
   setVoice(v: Voice) { this.voice = v }
   setLevel(v: number) { this.level = clamp(v) }
   setFace(f: Face | null, look: Look) {
@@ -128,14 +132,20 @@ void main(){ float l=texture2D(uMap,vUv).r, rim=pow(1.0-abs(dot(normalize(vN),no
     const b = step(this.built) * clamp(u.uGrow.value), on = smooth((b - 0.8) / 0.2)
     this.lift.to = open && b > 0.98 ? 1 : 0
     const k = step(this.lift), a = apart.x
-    for (const p of this.plates) {
+    if (!this.begun && b > 0.02) { this.begun = true; if (!calm) this.oncue('assemble') }
+    this.plates.forEach((p, i) => {
       const away = 1 - smooth((b - p.late * 0.8) / (1 - p.late * 0.8 - 0.1))
       p.node.position.copy(p.base).addScaledVector(p.from, away + 0.055 * a)
       p.node.visible = away < 0.999
-    }
+      if (!p.home && away < 0.2) { p.home = true; if (!calm) this.oncue('plate', { pan: p.from.x * 0.35, n: i }) }
+    })
     // The visor first comes forward, then swings up over the crown.
     const shut = 1 - smooth((b - 0.45) / 0.45), s = smooth(k * 1.15 - 0.08), out = smooth(k / 0.3)
     this.visor.visible = shut < 0.999
+    if (!this.shut && shut < 0.06) { this.shut = true; this.oncue('lock') }
+    if (!this.lit && on > 0.4) { this.lit = true; this.oncue('power') }
+    const raise = this.lift.to > 0.5
+    if (raise !== this.raised) { this.raised = raise; this.oncue(raise ? 'visor-up' : 'visor-down') }
     this.visor.rotation.x = -1.42 * s
     this.visor.position.copy(HINGE); this.visor.position.y += 0.24 * s; this.visor.position.z += 0.09 * out * (1 - s) + shut * 1.8 - 0.05 * s
     this.power.to = ({ idle: 1.15 + 0.12 * Math.sin(time * 1.3), listen: 1.5 + level, think: 1.4 + 0.5 * Math.sin(time * 4), speak: 1.2 + 1.6 * level }[this.voice]) * on * (1 - 0.8 * s)

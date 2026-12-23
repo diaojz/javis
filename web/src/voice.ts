@@ -2,7 +2,9 @@ import { raw } from './api'
 import { pieces } from './pieces'
 
 let ctx: AudioContext | null = null
-const audio = () => (ctx ??= new AudioContext())
+/** True while the microphone is open. */
+export let listening = false
+export const audio = () => (ctx ??= new AudioContext())
 
 function level(an: AnalyserNode, buf: Float32Array<ArrayBuffer>) {
   an.getFloatTimeDomainData(buf)
@@ -17,6 +19,7 @@ const fetchSpeech = (text: string, signal?: AbortSignal) => raw('POST', '/tts', 
 export class Speaker {
   onlevel: (v: number) => void = () => {}
   onerror: (e: Error) => void = () => {}
+  onspeak: (on: boolean) => void = () => {}
   /** Read an answer in few long pieces once it is complete: for voices that count requests. */
   whole = false
   private buf = ''
@@ -39,7 +42,7 @@ export class Speaker {
   stop() {
     this.gen++; this.buf = ''; this.begun = false; this.abort.abort(); this.abort = new AbortController()
     this.node?.stop(); this.node = null
-    this.tail = Promise.resolve(); this.onlevel(0)
+    this.tail = Promise.resolve(); this.onlevel(0); this.onspeak(false)
   }
   private say(s: string) {
     const text = s.replace(/\[[\d\s,，、]+\]/g, '').replace(/[*#`_]/g, '').trim().slice(0, 600), gen = this.gen
@@ -63,11 +66,11 @@ export class Speaker {
     const src = c.createBufferSource(), an = c.createAnalyser(), data = new Float32Array(an.fftSize)
     src.buffer = buf
     src.connect(an).connect(c.destination)
-    this.node = src
+    this.node = src; this.onspeak(true)
     const timer = setInterval(() => this.onlevel(Math.min(1, level(an, data) * 6)), 50)
     await new Promise<void>(ok => { src.onended = () => ok(); src.start() })
     clearInterval(timer)
-    this.onlevel(0)
+    if (this.node === src) { this.node = null; this.onlevel(0); this.onspeak(false) }
   }
 }
 
@@ -85,6 +88,7 @@ export async function record(onlevel: (v: number) => void, autoStop = true): Pro
   src.connect(an)
   const rec = new MediaRecorder(mic), parts: Blob[] = [], began = performance.now()
   let heard = false, quiet = began
+  listening = true
   const stop = () => { if (rec.state !== 'inactive') rec.stop() }
   const timer = setInterval(() => {
     const v = level(an, data), now = performance.now()
@@ -95,7 +99,7 @@ export async function record(onlevel: (v: number) => void, autoStop = true): Pro
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data) }
   const text = new Promise<string>((ok, no) => {
     rec.onstop = async () => {
-      clearInterval(timer); src.disconnect(); onlevel(0)
+      listening = false; clearInterval(timer); src.disconnect(); onlevel(0)
       mic.getTracks().forEach(t => t.stop())
       if (!heard) return ok('')
       const f = new FormData()

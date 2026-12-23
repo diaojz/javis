@@ -15,7 +15,8 @@ import { Stage } from './stage'
 import { Mask } from './mask'
 import type { Form } from './tree'
 import type { Ctx } from './panels'
-import { record, Speaker } from './voice'
+import { Sfx } from './sfx'
+import { audio, listening, record, Speaker } from './voice'
 import type { Recording } from './voice'
 
 const app = document.getElementById('app')!
@@ -26,6 +27,8 @@ catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebG
 if (import.meta.env.DEV) (window as unknown as { __sky: Stage }).__sky = sky
 sky.setParts(Object.entries(PANELS).map(([key, [name]]) => ({ key, name })))
 
+const sfx = new Sfx(audio); sfx.muted = () => listening
+sky.oncue = (k, tune) => sfx.play(k, tune)
 const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
 const energy = (v: number) => { sky.setEnergy(v); if (!rec && !answering) sky.setVoice(v > 0.02 ? 'speak' : 'idle') }
 const stageVoice = (v: Parameters<Stage['setVoice']>[0]) => sky.setVoice(v)
@@ -101,6 +104,9 @@ const mic = h('button', { type: 'button', class: 'ghost mic', onclick: listen },
 const voiceBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': String(aloud), onclick: () => {
   aloud = !aloud; localStorage.setItem('aloud', aloud ? '1' : '0'); voiceBtn.setAttribute('aria-pressed', String(aloud)); if (!aloud) speaker.stop()
 } }, '朗读')
+const sfxBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': String(sfx.on), title: '界面音效', onclick: () => {
+  sfx.set(!sfx.on); sfxBtn.setAttribute('aria-pressed', String(sfx.on)); sfx.play(worn === 'suit' ? 'blip' : 'bell')
+} }, '音效')
 const handBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'false', onclick: act(async () => {
   if (hands.on) hands.stop()
   else {
@@ -129,7 +135,7 @@ const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对
   (['jarvis', 'twin'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m; void history().catch(oops) } } })))
 const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventDefault(); if (answering) answering.abort(); else void ask(input.value) } },
   h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空')), input,
-  h('div', { class: 'row' }, mic, voiceBtn, handBtn, h('span', { class: 'grow' }), send))
+  h('div', { class: 'row' }, mic, voiceBtn, sfxBtn, handBtn, h('span', { class: 'grow' }), send))
 const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
 const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
 const talk = h('section', { class: 'talk' }, log, form)
@@ -179,6 +185,7 @@ const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(
 input.addEventListener('input', grow)
 input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!answering) void ask(input.value) } })
 speaker.onlevel = energy
+speaker.onspeak = on => sfx.duck(on)
 speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + e.message, true) }
 
 function insets() {
