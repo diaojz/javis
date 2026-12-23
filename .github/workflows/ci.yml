@@ -25,3 +25,4 @@ jobs:
           node-version: 24
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run build
+      - run: npm test
