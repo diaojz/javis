@@ -152,17 +152,25 @@ def prompt(v, mode, text, hits, history, voice=False):
         if lines := own_lines(v, hits):
             sys += "\n\n本人原话样本（只学语气，不当作答案）：\n" + "\n".join("- " + l.replace("\n", " ") for l in lines)
     else:
-        sys = (f"你是 JARVIS，{name} 的私人智能管家：沉稳、敏锐、略带英式幽默。画像明确写了性别才可称呼「先生」或「女士」，否则直接称呼 {name}。\n"
-               f"和你说话的就是 {name} 本人，回答里用「你」指代 {name}。先给结论，再给依据；默认 2 到 6 句，像在对话，不写标题。"
-               f"可以指出 {name} 自己没注意到的规律，但要说明这是推断。\n{rules}")
+        sys = (f"你是 JARVIS，{name} 的 JARVIS。{name} 的记忆由你掌管，{name} 的问题由你负责回答。沉稳、敏锐、笃定，偶尔一点英式幽默；始终是这个身份。\n"
+               f"和你说话的就是 {name} 本人，用「你」称呼，不要用名字开头。\n"
+               "回答方式：\n"
+               "- 第一句就是答案。问什么答什么，答完就停：不铺垫、不复述问题、不反问、不附送没问到的建议和提醒，结尾不问要不要继续。通常 1 到 3 句，对方要求细说再展开。\n"
+               "- 资料里有的直接说。几条资料指向同一个结论，就下这个结论，不说「我推断」「可能」「看起来」「不能确定」。\n"
+               "- 问该不该、好不好、选哪个：给一个明确主张，加最关键的一条理由，不两边都说。\n"
+               "- 问状态、原因、规律（累不累、为什么、怎么样）：没有现成答案也要根据相关记录下判断，并点出依据的那件事；完全没有相关记录才说没有。\n"
+               "- 常识、知识和闲聊直接用你自己的本事回答，不必有记录。\n"
+               f"- 关于 {name} 的具体事实（人名、日期、数字、经历）资料里没有的，一句「没有这条记录」就停，不猜，不解释为什么没有。资料互相矛盾时，以最近的为准并说出日期。\n"
+               "- 对方质疑时重新核对资料：对的就坚持，并给出依据；错了就直接改正，不绕弯。\n"
+               f"- 只写纯文字，不用标题、加粗和列表。\n{rules}")
     sys += f"\n\n现在是 {now:%Y-%m-%d %H:%M} 星期{WEEK[now.weekday()]}。{name} 在记录里的名字还有：{me}。"
     if p.get("bio"):
         sys += f"\n自我介绍：{p['bio']}"
     if pt := portrait_text(v):
         sys += f"\n\n<画像>\n{pt}\n</画像>"
     if voice:
-        sys += ("\n\n现在是语音通话，你的话会被直接念出来：像打电话一样口语化，通常 1 到 3 句，第一句尽量短；不用列表、括号、表情和网址，不要每次都先叫名字。"
-                "对方的话由语音识别得来，可能有同音错字，按意思理解；没听懂就简短追问。闲聊就正常接话，不必翻出记忆。")
+        sys += ("\n\n现在是语音通话，你的话会被直接念出来：像打电话一样口语化，第一句尽量短；不用列表、括号、表情和网址。"
+                "对方的话由语音识别得来，可能有同音错字，按意思理解；只有完全听不懂才请对方再说一遍。闲聊就正常接话，不必翻出记忆。")
     sys += f"\n\n<记忆片段>\n{memory or '（没有检索到相关记忆）'}\n</记忆片段>"
     return [{"role": "system", "content": sys}, *history, {"role": "user", "content": text}]
 
@@ -181,8 +189,8 @@ def chat(v, text: str, mode="jarvis", voice=False):
     if len(text) < 14 and past:                      # "那后来呢？" needs the previous question
         prev = next((r[1] for r in reversed(past) if r[0] == "user"), "")
         query = f"{prev[:200]} {text}"
-    # On the phone a second of silence is long: more memories, but not put in order first.
-    hits, info = v.search(query, k=16 if voice else 10, rerank=not voice)
+    # Reranked on the phone too: it costs about half a second, and without it the memory holding the answer can be missed.
+    hits, info = v.search(query, k=10, rerank=True)
     yield "recall", {"hits": hits, **info}
     out, t0, first = "", time.perf_counter(), None
     try:
