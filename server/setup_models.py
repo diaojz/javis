@@ -16,7 +16,7 @@ def main():
         print("· 手势模型…", flush=True)
         tmp = mp / "hand.tmp"; urllib.request.urlretrieve(HAND, tmp); tmp.rename(mp / "hand_landmarker.task")
     wasm = config.ROOT / "web/node_modules/@mediapipe/tasks-vision/wasm"
-    for f in wasm.glob("vision_wasm_internal.*"):
+    for f in [*wasm.glob("vision_wasm_internal.*"), *wasm.glob("vision_wasm_module_internal.*")]:   # page thread, worker
         shutil.copy(f, mp / f.name)
     print("模型就绪")
 

@@ -17,10 +17,10 @@ export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Mach
     machine.send({ t: 'grab', by })
   })
   canvas.addEventListener('pointermove', e => {
-    stage.peek(e.clientX / W() * 2 - 1, e.clientY / H() * 2 - 1)
+    stage.peek(e.clientX / W() * 2 - 1, e.clientY / H() * 2 - 1); if (e.pointerType === 'mouse') stage.aim(e.clientX, e.clientY)
     const p = ps.get(e.pointerId)
     if (!p) {
-      if (e.pointerType === 'mouse' && performance.now() - hover > 40) { hover = performance.now(); machine.send({ t: 'hover', at: stage.pick(e.clientX, e.clientY) }) }
+      if (e.pointerType === 'mouse' && performance.now() - hover > 40) { hover = performance.now(); machine.send({ t: 'hover', at: stage.pick(e.clientX, e.clientY, 18, machine.state.hover) }) }
       return
     }
     const was = centre(), wide = ps.size === 2 ? gap() : 0
@@ -41,7 +41,7 @@ export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Mach
   }
   canvas.addEventListener('pointerup', up)
   canvas.addEventListener('pointercancel', up)
-  canvas.addEventListener('pointerleave', () => { if (!ps.size) { machine.send({ t: 'hover', at: null }); stage.peek(0, 0) } })
+  canvas.addEventListener('pointerleave', () => { if (!ps.size) { machine.send({ t: 'hover', at: null }); stage.peek(0, 0); stage.aim(null) } })
   canvas.addEventListener('contextmenu', e => e.preventDefault())
   canvas.addEventListener('wheel', e => {
     e.preventDefault()
@@ -65,12 +65,14 @@ export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Mach
       case 'Equal': case 'NumpadAdd': machine.send({ t: 'zoom', by: 'key', f: 0.88 }); break
       case 'Minus': case 'NumpadSubtract': machine.send({ t: 'zoom', by: 'key', f: 1.14 }); break
       case 'KeyE': machine.send({ t: 'toggle' }); break
+      case 'Comma': case 'Period': machine.send({ t: 'cycle', by: e.code === 'Period' ? 1 : -1 }); break
+      case 'KeyH': machine.send({ t: 'overview' }); break
       case 'BracketLeft': case 'BracketRight': {
         const h = machine.state.hover, id = stage.neighbour(h?.kind === 'memory' ? h.id : null, e.code === 'BracketRight' ? 1 : -1)
         if (id !== null) machine.send({ t: 'hover', at: { kind: 'memory', id } })
         break
       }
-      case 'Enter': case 'Space': if (onButton) return; machine.send({ t: 'select', at: machine.state.hover ?? { kind: 'mask' } }); break
+      case 'Enter': case 'Space': if (onButton) return; machine.send({ t: 'select', at: machine.state.hover ?? { kind: 'heart' } }); break
       case 'Slash': if (!e.shiftKey) return; help(); break
       default: return
     }

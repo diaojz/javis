@@ -1,3 +1,4 @@
+import type { Quality } from './pace'
 import { del, get, patch, post, raw, KIND } from './api'
 import type { Claim, Distill, Doc, Interview, Job, Memory, Persona, Person, Portrait, Settings, Stats, System } from './api'
 import { act, clock, day, h, modal, num, size, toast } from './dom'
@@ -193,7 +194,7 @@ const portrait: Panel = async (c, box, alive) => {
       for (const [k, name] of GROUPS) {
         const xs = p[k] as Claim[]
         if (xs?.length) box.append(h('h3', {}, name), h('ul', { class: 'claims' }, xs.map(x => h('li', {}, x.text, ' ',
-          h('button', { type: 'button', class: 'cite', title: '在星图中查看依据', onclick: () => { c.sky.highlight(x.evidence); c.open(x.evidence[0]) } }, `依据 ${x.evidence.length}`)))))
+          h('button', { type: 'button', class: 'cite', title: '在记忆树上查看依据', onclick: () => { c.sky.highlight(x.evidence); c.open(x.evidence[0]) } }, `依据 ${x.evidence.length}`)))))
       }
       if (p.speaking_style) box.append(h('h3', {}, '说话风格'), h('p', {}, p.speaking_style))
       box.append(h('p', { class: 'hint' }, `读了 ${num(p.total)} 段中的 ${num(p.read)} 段，${clock(p.updated)} 更新`))
@@ -248,6 +249,8 @@ const settings: Panel = async (c, box, alive) => {
   const bio = h('textarea', { rows: 3, maxlength: 2000 }, p.bio), hue = h('input', { type: 'range', min: 0, max: 360, value: p.hue })
   hue.addEventListener('input', () => document.documentElement.style.setProperty('--hue', hue.value))
 
+  const quality = h('select', {}, h('option', { value: 'max' }, '极致'), h('option', { value: 'even' }, '均衡'))
+  quality.value = c.sky.pace.quality; quality.addEventListener('change', () => c.sky.setQuality(quality.value as Quality))
   const provider = h('select', {}, h('option', { value: 'openai' }, 'OpenAI 兼容 API（推荐）'), h('option', { value: 'ollama' }, '本机 Ollama'))
   provider.value = s.provider
   const url = h('input', { value: s.base_url, type: 'url' }), key = h('input', { type: 'password', autocomplete: 'off', placeholder: s.api_key ? '已保存，留空则不变' : '填入 API Key' })
@@ -287,6 +290,7 @@ const settings: Panel = async (c, box, alive) => {
       await patch(`/p/${c.pid}`, { name: name.value.trim(), aliases: alias.value.split(/[、,，]/).map(x => x.trim()).filter(Boolean), bio: bio.value, hue: +hue.value })
       await c.reboot(); toast('已保存')
     }) }, '保存')),
+    h('h3', {}, '画面'), field('画质', quality, '选「均衡」更安静、更省电，马上生效，只影响这个浏览器'),
     h('h3', {}, '对话模型'), models, field('服务', provider), field('地址', url), warn, field('模型', model), keyField,
     h('div', { class: 'row end' }, h('button', { type: 'button', onclick: act(async () => {
       const u = url.value.trim().replace(/\/+$/, ''), m = model.value.trim()

@@ -6,14 +6,14 @@ export type Target =
   | { kind: 'memory'; id: number }
   | { kind: 'cluster'; c: number }
   | { kind: 'part'; key: string }
-  | { kind: 'mask' }
+  | { kind: 'heart' }
   | null
 
 export interface State {
   intro: boolean
-  /** The mask is taken apart, or on its way there. */
+  /** The heart has opened into its functions, or is on its way there. */
   open: boolean
-  /** While two hands hold the mask: how far apart it is, 0..1. */
+  /** While two hands hold the heart: how far open it is, 0..1. */
   pull: number | null
   panel: string
   modal: boolean
@@ -31,7 +31,7 @@ export type Action =
   | { t: 'ready' }                                        // the opening has finished by itself
   | { t: 'hover'; at: Target }
   | { t: 'select'; at: Target }
-  | { t: 'toggle' }                                       // take apart or put back
+  | { t: 'toggle' }                                       // open or close the heart
   | { t: 'back' }
   | { t: 'grab'; by: Source }
   | { t: 'turn'; by: Source; dx: number; dy: number }
@@ -43,6 +43,8 @@ export type Action =
   | { t: 'panel'; key: string }                           // the page opened ('' = closed) a panel
   | { t: 'modal'; on: boolean }
   | { t: 'lit'; on: boolean }
+  | { t: 'cycle'; by: 1 | -1 }                            // walk to the next or previous topic
+  | { t: 'overview' }                                     // put everything back at once
   | { t: 'reset' }                                        // another persona was loaded
 
 export type Effect =
@@ -54,6 +56,7 @@ export type Effect =
   | { do: 'close' }
   | { do: 'memory'; id: number }
   | { do: 'island'; c: number }
+  | { do: 'cycle'; by: 1 | -1 }
   | { do: 'dark' }
   | { do: 'home' }
   | { do: 'hold' }
@@ -95,7 +98,7 @@ export function step(s: State, a: Action): [State, Effect[]] {
   if (s.modal && a.t !== 'release' && a.t !== 'drop') return none
   switch (a.t) {
     case 'hover': {
-      // Parts only exist once the mask is apart.
+      // Parts only exist once the heart is open.
       const at = a.at?.kind === 'part' && !s.open ? null : a.at
       return s.owner || same(s.hover, at) ? none : [{ ...s, hover: at }, [{ do: 'hover', at }]]
     }
@@ -103,11 +106,13 @@ export function step(s: State, a: Action): [State, Effect[]] {
     case 'select': {
       const at = a.at
       if (!at) return s.lit && !s.panel ? [{ ...s, lit: false }, [{ do: 'dark' }]] : none
-      if (at.kind === 'mask') return step(s, { t: 'toggle' })
+      if (at.kind === 'heart') return step(s, { t: 'toggle' })
       if (at.kind === 'part') return s.open ? [{ ...s, panel: at.key }, [{ do: 'show', key: at.key }]] : none
       if (at.kind === 'memory') return [s, [{ do: 'memory', id: at.id }]]
-      return [{ ...s, lit: true }, [{ do: 'island', c: at.c }]]
+      return [{ ...s, lit: true, moved: true }, [{ do: 'island', c: at.c }]]
     }
+    case 'cycle': return s.owner || s.open ? none : [{ ...s, lit: true, moved: true, hover: null }, [{ do: 'hover', at: null }, { do: 'cycle', by: a.by }]]
+    case 'overview': return [{ ...s, open: false, pull: null, owner: null, hover: null, lit: false, moved: false }, [{ do: 'explode', to: 0 }, { do: 'hover', at: null }, { do: 'dark' }, { do: 'home' }]]
     case 'grab': {
       if (s.owner === a.by) return none
       // A real mouse or finger is deliberate, so it may take over from a tracked hand. Never the other way round.

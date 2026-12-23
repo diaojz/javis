@@ -19,12 +19,13 @@ const NONE: Stats = { chunks: 0, chars: 0, first: null, last: null, docs: 0, mes
 let sky: Stage
 try { sky = new Stage(document.getElementById('sky') as HTMLCanvasElement, document.getElementById('labels')!) }
 catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebGL，全息界面无法显示。请开启硬件加速后重试。')); throw e }
+if (import.meta.env.DEV) (window as unknown as { __sky: Stage }).__sky = sky
 sky.setParts(Object.entries(PANELS).map(([key, [name]]) => ({ key, name })))
 
 const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
 const energy = (v: number) => { sky.setEnergy(v); if (!rec && !answering) sky.setVoice(v > 0.02 ? 'speak' : 'idle') }
 const stageVoice = (v: Parameters<Stage['setVoice']>[0]) => sky.setVoice(v)
-let mode: Mode = 'jarvis', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panelArg: string | undefined, drawnPanel = '', panelTurn = 0
+let drawnPid = '', mode: Mode = 'jarvis', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panelArg: string | undefined, drawnPanel = '', panelTurn = 0
 let answering: AbortController | null = null, rec: Recording | null = null, pollTimer = 0, stale = false
 
 const ctx: Ctx = {
@@ -40,8 +41,9 @@ function runEffect(e: Effect) {
     case 'explode': sky.explode(e.to); break
     case 'pull': sky.pull(e.v); break
     case 'show': case 'hide': case 'close': break   // the state change already updates the drawer and dialogs
-    case 'memory': void openMemory(e.id); break
-    case 'island': sky.highlight(sky.cluster(e.c), true); break
+    case 'memory': sky.ripple(e.id); void openMemory(e.id); break
+    case 'island': sky.highlight(sky.cluster(e.c), true); sky.visit(e.c); break
+    case 'cycle': { const c = sky.next(e.by); if (c >= 0) { sky.highlight(sky.cluster(c), true); sky.visit(c) } break }
     case 'dark': sky.highlight(null); break
     case 'home': sky.home(); break
     case 'hold': sky.hold(); break
@@ -90,16 +92,18 @@ const handBtn = h('button', { type: 'button', class: 'ghost', 'aria-pressed': 'f
 function gestureGuide() {
   const m = modal('隔空操作',
     h('ol', { class: 'guide' },
-      h('li', {}, '食指指向：移动光标，靠近目标会轻微吸附'),
+      h('li', {}, '食指指向：精灵会朝指尖伸出触须，靠近就吸附'),
       h('li', {}, '指向并短捏：选中'),
-      h('li', {}, '捏住拖动：旋转画面，松手保留惯性'),
+      h('li', {}, '掌心向上托起：打开刚才指着的那段记忆'),
+      h('li', {}, '张开手掌左右轻挥：换到旁边的主题'),
+      h('li', {}, '捏住拖动：绕着树走，松手保留惯性'),
       h('li', {}, '双手捏住拉开或合拢：缩放'),
-      h('li', {}, '双掌张开向外拉或向内合：拆解 / 复位弦面'),
+      h('li', {}, '双掌向外拉开：展开树心的功能；向内合：收起，或回到总览'),
       h('li', {}, '握拳移动：转动第四维'),
-      h('li', {}, '张开手掌停住片刻：取消、返回上一层')),
+      h('li', {}, '张开手掌停住片刻：返回上一层')),
     h('p', { class: 'hint' }, '摄像头画面只在本页处理，不上传、不保存。鼠标、触屏和键盘可以完成同样的操作。'),
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'ghost', onclick: () => m.close() }, '先不用'),
-      h('button', { type: 'button', onclick: () => { m.close(); handBtn.click() } }, '已了解，打开摄像头')))
+      h('button', { type: 'button', onclick: () => { localStorage.setItem('gesture-guide', '1'); m.close(); handBtn.click() } }, '已了解，打开摄像头')))
   m.addEventListener('close', () => localStorage.setItem('gesture-guide', '1'))
 }
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对象' },
@@ -110,8 +114,9 @@ const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventD
 const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
 const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
 const talk = h('section', { class: 'talk' }, log, form)
+const tuneBtn = h('button', { type: 'button', class: 'ghost', onclick: calibrate }, '校准捏合')
 const video = h('video', { muted: true, playsinline: true }), camState = h('span')
-const camBox = h('div', { class: 'cam', hidden: true }, video, camState)
+const camBox = h('div', { class: 'cam', hidden: true }, video, camState, h('div', {}, tuneBtn))
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
 const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm)), nav, talk, drawer, camBox, tip, dropHint]
@@ -121,6 +126,7 @@ if (DEMO) {                                        // speech needs the local bac
 }
 const cursor = h('div', { class: 'hand-cursor', hidden: true })
 const hands = new Hands(video, onReading, s => { if (camState.textContent !== s) camState.textContent = s })
+if (import.meta.env.DEV) (window as unknown as { __hands: Hands }).__hands = hands
 const oops = (e: Error) => toast(e.message, true)
 
 function onReading(r: Reading) {
@@ -128,14 +134,16 @@ function onReading(r: Reading) {
   for (const ev of r.events) {
     switch (ev.t) {
       case 'point': {
-        const x = ev.x * innerWidth, y = ev.y * innerHeight, at = sky.pick(x, y, 26)
+        const x = ev.x * innerWidth, y = ev.y * innerHeight, at = sky.pick(x, y, 38, machine.state.hover)
+        if (at?.kind === 'memory') aimed = { at, t: performance.now() }
+        sky.aim(x, y)
         machine.send({ t: 'hover', at })
         snapCursor(r, x, y, at)
         continue
       }
-      case 'away': machine.send({ t: 'hover', at: null }); break
-      case 'down': { const at = sky.pick(ev.x * innerWidth, ev.y * innerHeight, 26); machine.send({ t: 'hover', at }); break }
-      case 'tap': machine.send({ t: 'select', at: sky.pick(ev.x * innerWidth, ev.y * innerHeight, 26) }); break
+      case 'away': sky.aim(null); machine.send({ t: 'hover', at: null }); break
+      case 'down': { const at = sky.pick(ev.x * innerWidth, ev.y * innerHeight, 38, machine.state.hover); machine.send({ t: 'hover', at }); break }
+      case 'tap': machine.send({ t: 'select', at: sky.pick(ev.x * innerWidth, ev.y * innerHeight, 38, machine.state.hover) }); break
       case 'grab': machine.send({ t: 'grab', by: 'hand' }); break
       case 'turn': machine.send({ t: 'turn', by: 'hand', dx: ev.dx, dy: ev.dy }); break
       case 'zoom': machine.send({ t: 'zoom', by: 'hand', f: ev.f }); break
@@ -144,10 +152,22 @@ function onReading(r: Reading) {
       case 'release': machine.send({ t: 'release', by: 'hand', vx: ev.vx, vy: ev.vy }); break
       case 'drop': machine.send({ t: 'drop', by: 'hand' }); break
       case 'back': machine.send({ t: 'back' }); break
+      case 'swipe': machine.send({ t: 'cycle', by: ev.by }); break
+      case 'gather': machine.send({ t: 'overview' }); break
+      case 'lift': machine.send({ t: 'select', at: aimed && performance.now() - aimed.t < 4000 ? aimed.at : sky.nearest(ev.x * innerWidth, ev.y * innerHeight) }); break
     }
   }
   if (!r.cursor) cursor.hidden = true
   else if (r.events.every(e => e.t !== 'point')) snapCursor(r, r.cursor.x * innerWidth, r.cursor.y * innerHeight, null)
+}
+let aimed: { at: Target; t: number } | null = null
+/** Two poses, a second and a half each: how wide this hand opens and how tightly it pinches. */
+function calibrate() {
+  const line = h('p'), bar = h('progress', { max: 1, value: 0 }), m = modal('校准捏合', h('p', { class: 'hint' }, '每只手的比例不一样，量一次之后捏合会更准。'), line, bar)
+  const stop = new AbortController()
+  m.addEventListener('close', () => stop.abort())
+  void hands.calibrate((step, k) => { line.textContent = step === 'open' ? '第 1 步：拇指和食指自然张开，对着镜头' : '第 2 步：拇指和食指捏紧，保持住'; bar.value = k }, stop.signal)
+    .then(ok => { if (ok) { m.close(); toast('校准好了') } else if (!stop.signal.aborted) line.textContent = '张开和捏紧的差别太小，关掉后靠近镜头再试一次' })
 }
 function snapCursor(r: Reading, x: number, y: number, at: Target) {
   const p = at ? sky.spot(at) : null
@@ -203,7 +223,7 @@ async function refresh() {
   ctx.stats = st
   const y = (t: number | null) => t ? new Date(t * 1000).getFullYear() : ''
   facts.textContent = st.chunks ? `${num(st.chunks)} 段记忆${st.first ? `，${y(st.first)} 至 ${y(st.last)}` : ''}` : '还没有记忆'
-  sky.load(at, ctx.persona.hue)
+  sky.load(at, ctx.persona.hue, pid !== drawnPid); drawnPid = pid
   sky.months(st.months); hud.set({ 记忆: `${num(st.chunks)} 段`, 人物: `${num(ctx.stats.people)} 位` })
 }
 
@@ -229,12 +249,12 @@ async function poll() {
 }
 
 function welcome() {
-  ctx.pid = ''; clearTimeout(pollTimer)
+  ctx.pid = drawnPid = ''; clearTimeout(pollTimer)
   sky.load({ total: 0, clusters: [], edges: [], points: [] }, 190); sky.setInset(0, 0, 0); hud.clear()
   const name = h('input', { maxlength: 60, autocomplete: 'off' }), bio = h('textarea', { rows: 3, maxlength: 2000 })
   app.replaceChildren(h('main', { class: 'welcome' },
     h('h1', {}, '把你的记忆交给 JARVIS'),
-    h('p', {}, '聊天、日记、照片和录音会变成一片可以对话的星图。数据都存在这台电脑上。'),
+    h('p', {}, '聊天、日记、照片和录音会长成一棵可以对话的记忆树。数据都存在这台电脑上。'),
     h('form', { onsubmit: (e: Event) => e.preventDefault() },
       h('label', { class: 'field' }, h('span', {}, '你的名字'), name), h('label', { class: 'field' }, h('span', {}, '简单介绍（可不填）'), bio),
       h('button', { onclick: act(async () => {
@@ -281,9 +301,9 @@ function closeDrawer() {
 
 function help() {
   modal('操作方式', h('div', { class: 'help' },
-    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点弦面拆解或复位，点记忆查看，点左上方岛名筛选。'),
-    h('p', {}, '键盘：方向键转动，+ / − 缩放，E 拆解或复位，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
-    h('p', {}, '手势：食指指向移动光标，指向短捏选中，捏合拖动旋转，双手捏合拉开缩放，双掌张开拉合拆解或复位，握拳转动第四维，张开手掌停住返回。')))
+    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心展开或收起功能，点精灵查看记忆，点主题名走近它。'),
+    h('p', {}, '键盘：方向键转动，+ / − 缩放，E 展开或收起树心，, / . 切换主题，H 回到总览，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
+    h('p', {}, '手势：食指指向移动光标，指向短捏选中，捏合拖动旋转，双手捏合拉开缩放，双掌拉开展开树心、合拢收起或回总览，手掌轻挥换主题，掌心向上托起打开记忆，握拳转动第四维，张开手掌停住返回。')))
 }
 
 // ---------------------------------------------------------------- memories
@@ -306,7 +326,12 @@ function tooltip(t: Target) {
   const id = t?.kind === 'memory' ? t.id : null
   if (id === null || !ctx.pid) { tipId = null; tip.hidden = true; return }
   const spot = sky.spot(t)
-  if (spot) tip.style.transform = `translate(${Math.min(spot.x + 14, innerWidth - 280)}px,${Math.min(spot.y + 14, innerHeight - 110)}px)`
+  if (id === tipId && !tip.hidden) return
+  if (spot) {
+    // Beside the memory, on the side its relatives are not.
+    const x = sky.side(id) > 0 ? spot.x + 44 : spot.x - 264 - 44
+    tip.style.transform = `translate(${Math.max(12, Math.min(x < 12 ? spot.x + 44 : x > innerWidth - 276 ? spot.x - 308 : x, innerWidth - 276))}px,${Math.max(12, Math.min(spot.y - 24, innerHeight - 120))}px)`
+  }
   if (id === tipId) return
   tipId = id; tip.hidden = true
   setTimeout(async () => {

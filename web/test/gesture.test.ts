@@ -99,7 +99,8 @@ test('a palm held still goes back once; a waving palm does not', () => {
   const p = new Play().go(2000, () => [hand('flat', 0.5, 0.5)])
   assert.equal(p.events.filter(e => e.t === 'back').length, 1)
   const q = new Play().go(1500, k => [hand('flat', 0.5 + 0.2 * Math.sin(k * 12), 0.5)])
-  assert.equal(q.events.length, 0)
+  assert.ok(!q.names().includes('back'))
+  assert.ok(q.events.length <= 1, q.names().join())
 })
 
 test('a fist turns the fourth dimension and is not mistaken for a pinch', () => {
@@ -131,4 +132,61 @@ test('sensor noise does not move a resting cursor visibly', () => {
   for (let i = 0; i < 60; i++) { p.go(33, () => [hand('point', 0.5, 0.5, 0.004)]); if (p.last.cursor) xs.push(p.last.cursor.x) }
   assert.ok(xs.length > 55)
   assert.ok(Math.max(...xs) - Math.min(...xs) < 0.006, String(Math.max(...xs) - Math.min(...xs)))
+})
+
+/** The same hand in metres; `tilt` turns it about the wrist's sideways axis: 0 faces the camera, 90 lies like a tray. */
+const world = (h: P[], tilt = 0): P[] => { const a = tilt * Math.PI / 180; return h.map(p => { const y = (p.y - h[0].y) * 0.75, x = p.x - h[0].x; return { x, y: y * Math.cos(a), z: y * Math.sin(a) } }) }
+function play3(p: Play, ms: number, f: (k: number) => { img: P[]; tilt: number }) {
+  const n = Math.round(ms / p.dt)
+  for (let i = 1; i <= n; i++) { const { img, tilt } = f(i / n); p.t += p.dt; p.last = p.r.read(p.t, [img], 4 / 3, [world(img, tilt)]); p.events.push(...p.last.events) }
+  return p
+}
+
+test('one quick stroke of an open hand is one swipe; the way back is not another', () => {
+  const p = new Play().go(250, () => [hand('flat', 0.65, 0.5)]).go(220, k => [hand('flat', 0.65 - 0.35 * k, 0.5)]).go(120, () => [hand('flat', 0.3, 0.5)]).go(220, k => [hand('flat', 0.3 + 0.35 * k, 0.5)])
+  const s = p.events.filter(e => e.t === 'swipe') as { by: number }[]
+  assert.deepEqual(s.map(e => e.by), [-1])
+  assert.ok(!p.names().includes('back'))
+  p.go(500, () => [hand('flat', 0.65, 0.5)]).go(220, k => [hand('flat', 0.65 - 0.35 * k, 0.5)])
+  assert.equal(p.events.filter(e => e.t === 'swipe').length, 2)
+  const slow = new Play().go(250, () => [hand('flat', 0.7, 0.5)]).go(1800, k => [hand('flat', 0.7 - 0.4 * k, 0.5)])
+  assert.ok(!slow.names().includes('swipe'))
+})
+
+test('a hand flying in from the side does not swipe', () => {
+  const p = new Play().go(300, k => [hand('flat', 0.95 - 0.45 * k, 0.5)])
+  assert.ok(!p.names().includes('swipe'), p.names().join())
+})
+
+test('a level palm that rises lifts once; holding it level does nothing', () => {
+  const p = play3(new Play(), 900, () => ({ img: hand('flat', 0.5, 0.6), tilt: 85 }))
+  assert.equal(p.events.length, 0)
+  play3(p, 500, k => ({ img: hand('flat', 0.5, 0.6 - 0.15 * k), tilt: 85 }))
+  assert.deepEqual(p.names(), ['lift'])
+  play3(p, 1500, () => ({ img: hand('flat', 0.5, 0.45), tilt: 85 }))
+  assert.deepEqual(p.names(), ['lift'])
+})
+
+test('two palms coming together gather when closed, and still close the heart when open', () => {
+  const p = new Play().go(300, () => [hand('flat', 0.25, 0.5), hand('flat', 0.75, 0.5)]).go(500, k => [hand('flat', 0.25 + 0.15 * k, 0.5), hand('flat', 0.75 - 0.15 * k, 0.5)])
+  assert.deepEqual(p.names(), ['gather'])
+  const q = new Play(); q.r.open = true
+  q.go(300, () => [hand('flat', 0.2, 0.5), hand('flat', 0.8, 0.5)]).go(500, k => [hand('flat', 0.2 + 0.22 * k, 0.5), hand('flat', 0.8 - 0.22 * k, 0.5)])
+  assert.deepEqual(q.names(), ['grab', 'pull'])
+  assert.ok((q.events.at(-1) as { v: number }).v < 0.2)
+})
+
+test('a pointing finger survives a misread moment', () => {
+  const p = new Play().go(300, () => [hand('point', 0.5, 0.5)]).go(100, () => [hand('rest', 0.5, 0.5)])
+  assert.ok(p.last.cursor)
+  p.go(200, () => [hand('point', 0.5, 0.5)])
+  assert.deepEqual(p.names(), ['point'])
+})
+
+test('calibration moves the pinch thresholds and refuses useless measurements', () => {
+  const r = new Recognizer()
+  assert.equal(r.tune(0.4, 0.35), false)
+  assert.equal(r.pinchIn, 0.28)
+  assert.equal(r.tune(1.1, 0.3), true)
+  assert.ok(r.pinchIn > 0.4 && r.pinchOut > r.pinchIn + 0.07)
 })

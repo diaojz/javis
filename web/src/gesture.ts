@@ -1,7 +1,7 @@
 /** Turns hand landmarks into one gesture at a time. Pure: feed it frames with timestamps, get events back.
  *  Works with displacement and real time, never "per frame", so 15 fps and 60 fps cameras feel the same. */
 export interface P { x: number; y: number; z?: number }
-export type Mode = 'none' | 'point' | 'pinch' | 'turn' | 'zoom' | 'pull' | 'fourth' | 'back'
+export type Mode = 'none' | 'point' | 'pinch' | 'turn' | 'zoom' | 'pull' | 'fourth' | 'back' | 'swipe' | 'lift' | 'gather'
 /** sensing = seen but not yet acting, active = acting, lost = the hand just disappeared and everything is held still. */
 export type Stage = 'none' | 'sensing' | 'active' | 'lost'
 export type GEvent =
@@ -17,6 +17,9 @@ export type GEvent =
   | { t: 'release'; vx: number; vy: number }
   | { t: 'drop' }
   | { t: 'back' }
+  | { t: 'swipe'; by: 1 | -1 }
+  | { t: 'lift'; x: number; y: number }
+  | { t: 'gather' }
 export interface Reading { mode: Mode; stage: Stage; progress: number; hands: P[][]; cursor: { x: number; y: number } | null; events: GEvent[] }
 
 export const TUNE = {
@@ -24,8 +27,12 @@ export const TUNE = {
   /** Tip-to-wrist over middle-joint-to-wrist. Above = straight, below = curled. */
   straightIn: 1.18, straightOut: 1.08, curledIn: 0.95, curledOut: 1.06,
   /** How long a pose must last before it counts, in ms. */
-  wait: { point: 50, pinch: 30, zoom: 60, pull: 140, fourth: 140, back: 700 } as Record<string, number>,
+  wait: { point: 50, pinch: 30, zoom: 60, pull: 140, fourth: 140, back: 700, lift: 120 } as Record<string, number>,
   drag: 0.028, tap: 600, still: 0.045, spread: 0.05, travel: 0.34, lost: 200,
+  /** Swipe: this far within this time, clearly sideways. Lift: this far up. Gather: this much closer. */
+  swipe: 0.2, swipeMs: 380, calm: 320, lift: 0.085, gather: 0.15, level: 0.72,
+  /** A pointing finger may be misread for a moment, and bends just before it pinches. */
+  grace: 160, closing: 450,
   minCutoff: 1.3, beta: 9,
   /** The middle part of the camera image covers the whole screen, so arms need not stretch to the edges. */
   edge: 0.15,
@@ -46,12 +53,29 @@ export class OneEuro {
   }
 }
 
-interface Hand { seen: number; at: P; filters: OneEuro[]; pts: P[]; pinched: boolean; straight: boolean[]; curled: boolean[]; trail: { t: number; x: number; y: number }[] }
+interface Hand { ratio: number; rest: boolean; level: boolean; way: { t: number; x: number; y: number }[]; seen: number; at: P; filters: OneEuro[]; pts: P[]; pinched: boolean; straight: boolean[]; curled: boolean[]; trail: { t: number; x: number; y: number }[] }
 const FINGERS = [[8, 6], [12, 10], [16, 14], [20, 18]]
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 
+/** How level the palm lies, 0 (facing the camera) .. 1 (like a tray). */
+function upright(w: P[]) {
+  const a = [w[5].x - w[0].x, w[5].y - w[0].y, (w[5].z ?? 0) - (w[0].z ?? 0)], b = [w[17].x - w[0].x, w[17].y - w[0].y, (w[17].z ?? 0) - (w[0].z ?? 0)]
+  const n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  return Math.abs(n[1]) / (Math.hypot(...n) || 1e-9)
+}
+
 export class Recognizer {
-  /** Whether the mask is apart now, so that a new pull starts from there. */
+  /** Pinch thresholds, personal once calibrated. */
+  pinchIn = TUNE.pinchIn; pinchOut = TUNE.pinchOut
+  /** Thumb to index over palm length of the first hand, for calibration. */
+  get ratio() { return this.hands[0]?.ratio ?? null }
+  /** Learn from an open and a closed measurement. False when they are too alike to tell apart. */
+  tune(open: number, shut: number) {
+    if (!(open - shut > 0.18)) return false
+    this.pinchIn = clamp(shut + (open - shut) * 0.25, 0.16, 0.5); this.pinchOut = clamp(shut + (open - shut) * 0.45, this.pinchIn + 0.08, 0.7)
+    return true
+  }
+  /** Whether the heart is open now, so that a new pull starts from there. */
   open = false
   private hands: Hand[] = []
   private mode: Mode = 'none'
@@ -70,10 +94,11 @@ export class Recognizer {
   /** Something else took over (mouse). Stop acting until the hand relaxes. */
   cancel() { if (this.mode !== 'none' && this.mode !== 'point') { this.mode = this.want = 'none'; this.armed = false } }
 
-  read(t: number, raw: P[][], aspect = 4 / 3): Reading {
-    this.aspect = aspect
+  /** raw: image coordinates 0..1. world: the same hands in metres, in three dimensions; shapes read from it survive a tilted hand. */
+  read(t: number, raw: P[][], aspect = 4 / 3, world?: P[][]): Reading {
+    this.aspect = aspect; this.now = t
     const events: GEvent[] = []
-    this.track(t, raw)
+    this.track(t, raw, world)
     const live = this.hands.filter(h => h.seen === t), held = this.mode !== 'none'
     const need = this.mode === 'zoom' || this.mode === 'pull' ? 2 : 1
 
@@ -94,6 +119,8 @@ export class Recognizer {
 
     if (held && this.mode !== 'none' && this.hold(t, live, events)) return this.view('active', 1, events)
 
+    const by = this.swiped(t, live)
+    if (by) { events.push({ t: 'swipe', by }); if (this.pointing) { this.pointing = false; events.unshift({ t: 'away' }) } this.end(); return this.view('active', 1, events, 'swipe') }
     const pose = this.pose(live)
     if (!this.armed) {
       if (pose === 'none' || pose === 'point') this.armed = true
@@ -103,10 +130,24 @@ export class Recognizer {
     if (pose === 'none') return this.view('none', 0, events)
     // A palm that drifts is just a hand passing by.
     if (pose === 'back') { const p = this.palm(live[0]); if (this.gap(p, this.from) > TUNE.still) { this.since = t; this.begin(live, t) } }
+    // Only rising counts: start again from the lowest point.
+    if (pose === 'lift') { const y = this.palm(live[0]).y; if (y > this.from.y) this.from.y = y }
     const progress = clamp((t - this.since) / TUNE.wait[pose])
     if (progress < 1) return this.view('sensing', progress, events)
+    if (pose === 'lift') {
+      const p = this.palm(live[0]), up = (this.from.y - p.y) / TUNE.lift
+      if (up < 1) return this.view('sensing', clamp(up), events)
+      if (this.pointing) { this.pointing = false; events.push({ t: 'away' }) }
+      events.push({ t: 'lift', ...this.screen(p) }); this.end(); return this.view('active', 1, events, 'lift')
+    }
     if (pose === 'pull') {
       const d = this.apart(live)
+      if (!this.open && d < this.from.d) {              // nothing to close: two palms coming together gather everything in
+        const k = (this.from.d - d) / TUNE.gather
+        if (k < 1) return this.view('sensing', clamp(k), events)
+        if (this.pointing) { this.pointing = false; events.push({ t: 'away' }) }
+        events.push({ t: 'gather' }); this.end(); return this.view('active', 1, events, 'gather')
+      }
       if (Math.abs(d - this.from.d) < TUNE.spread) return this.view('sensing', 1, events)
       this.from.d = d; this.from.v = this.open ? 1 : 0
     }
@@ -127,7 +168,9 @@ export class Recognizer {
     const [a, b] = live
     switch (this.mode) {
       case 'point': {
-        if (this.pose(live) !== 'point') { this.mode = 'none'; return false }
+        const pose = this.pose(live)
+        if (pose === 'point') this.sure = t
+        else if (pose !== 'none' || live.length > 1 || t - this.sure > (a.ratio < this.pinchOut * 1.8 ? TUNE.closing : TUNE.grace)) { this.mode = 'none'; return false }
         const p = this.tip(a); this.pointing = true
         out.push({ t: 'point', ...p })
         return true
@@ -175,8 +218,10 @@ export class Recognizer {
     }
     return false
   }
+  private sure = 0
   private path: { t: number; dx: number; dy: number }[] = []
-  private end() { this.mode = this.want = 'none'; this.armed = false; return false }
+  private end() { this.mode = this.want = 'none'; this.armed = false; this.endAt = this.now; return false }
+  private now = 0
 
   /** Hand speed over the last moments, in screen widths per second. Zero when it paused before letting go. */
   private speed(t: number) {
@@ -192,6 +237,7 @@ export class Recognizer {
     if (b && this.flat(a) && this.flat(b)) return 'pull'
     if (a.pinched || b?.pinched) return 'pinch'
     if (this.fist(a) || (b && this.fist(b))) return this.fist(a) ? 'fourth' : 'none'
+    if (!b && a.level && this.flat(a, true)) return 'lift'
     if (!b && this.flat(a)) return 'back'
     return a.straight[0] && !a.straight[2] && !a.straight[3] ? 'point' : 'none'
   }
@@ -212,24 +258,41 @@ export class Recognizer {
   private gap(a: P, b: P) { return Math.hypot(a.x - b.x, (a.y - b.y) / this.aspect) }
   private palm(h: Hand): P { const q = h.pts; return { x: (q[0].x + q[5].x + q[9].x + q[17].x) / 4, y: (q[0].y + q[5].y + q[9].y + q[17].y) / 4 } }
   private apart(live: Hand[]) { const d = this.gap(this.palm(live[0]), this.palm(live[1])); if (this.mode === 'pull') this.last.d = d; return d }
-  private tip(h: Hand) { const e = TUNE.edge, m = (v: number) => clamp((v - e) / (1 - 2 * e)); return { x: m(1 - h.pts[8].x), y: m(h.pts[8].y) } }
+  private screen(p: P) { const e = TUNE.edge, m = (v: number) => clamp((v - e) / (1 - 2 * e)); return { x: m(1 - p.x), y: m(p.y) } }
+  private tip(h: Hand) { return this.screen(h.pts[8]) }
+  /** One quick sideways stroke of an open hand. Left brings the next topic, like turning a page. The stroke back is ignored: `armed` waits for a relaxed or quiet hand. */
+  private swiped(t: number, live: Hand[]): 1 | -1 | 0 {
+    const h = live[0]
+    if (live.length !== 1 || h.level || !this.flat(h, true)) { h.way = []; if (h) h.rest = false; return 0 }
+    h.way.push({ t, ...this.palm(h) } as { t: number; x: number; y: number }); while (t - h.way[0].t > TUNE.swipeMs) h.way.shift()
+    const at = h.way[h.way.length - 1]
+    // A stroke starts from a hand at rest; one that flies in from the side is only arriving. After any gesture the rest must be longer.
+    const need = this.armed ? 90 : TUNE.calm, back = h.way.filter(p => t - p.t <= need)
+    if (t - h.way[0].t >= need && t - this.endAt >= need && back.every(p => Math.abs(p.x - at.x) < 0.03)) h.rest = true
+    if (!h.rest) return 0
+    for (const p of h.way) { const dx = p.x - at.x, dy = (p.y - at.y) / this.aspect; if (Math.abs(dx) > TUNE.swipe && Math.abs(dx) > 2.2 * Math.abs(dy)) { h.way = []; h.rest = false; return dx < 0 ? 1 : -1 } }
+    return 0
+  }
+  private endAt = -1e9
 
   /** Match hands to the previous frame by position: the model's left/right labels flip when hands cross. */
-  private track(t: number, raw: P[][]) {
+  private track(t: number, raw: P[][], world?: P[][]) {
     const free = [...this.hands]
-    const next = raw.slice(0, 2).map(pts => {
+    const next = raw.slice(0, 2).map((pts, n) => {
       const at = pts[9]
       let k = -1, best = 0.3
       free.forEach((h, i) => { const d = this.gap(h.at, at); if (d < best) { best = d; k = i } })
       const h = k >= 0 ? free.splice(k, 1)[0]
-        : { seen: 0, at, filters: Array.from({ length: 42 }, () => new OneEuro()), pts: [], pinched: false, straight: [false, false, false, false], curled: [false, false, false, false], trail: [] } as Hand
+        : { ratio: 1, rest: false, level: false, way: [], seen: 0, at, filters: Array.from({ length: 42 }, () => new OneEuro()), pts: [], pinched: false, straight: [false, false, false, false], curled: [false, false, false, false], trail: [] } as Hand
       h.seen = t; h.at = at
       h.pts = pts.map((p, i) => ({ x: h.filters[i * 2].next(p.x, t), y: h.filters[i * 2 + 1].next(p.y, t), z: p.z ?? 0 }))
       // Shape is judged on raw points: filtering would only delay it, and hysteresis already steadies it.
-      const palm = this.gap(pts[0], pts[9]) || 1e-3, pinch = this.gap(pts[4], pts[8]) / palm
-      h.pinched = h.pinched ? pinch < TUNE.pinchOut : pinch < TUNE.pinchIn
+      const w = world?.[n], q = w ?? pts, far = w ? (a: P, b: P) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0)) : (a: P, b: P) => this.gap(a, b)
+      const pinch = h.ratio = far(q[4], q[8]) / (far(q[0], q[9]) || 1e-3)
+      h.pinched = h.pinched ? pinch < this.pinchOut : pinch < this.pinchIn
+      h.level = !!w && upright(w) > (h.level ? TUNE.level - 0.12 : TUNE.level)
       FINGERS.forEach(([tip, mid], i) => {
-        const r = this.gap(pts[tip], pts[0]) / (this.gap(pts[mid], pts[0]) || 1e-3)
+        const r = far(q[tip], q[0]) / (far(q[mid], q[0]) || 1e-3)
         h.straight[i] = r > (h.straight[i] ? TUNE.straightOut : TUNE.straightIn)
         h.curled[i] = r < (h.curled[i] ? TUNE.curledOut : TUNE.curledIn)
       })

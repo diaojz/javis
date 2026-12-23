@@ -31,7 +31,7 @@ test('any touch during the opening only skips it', () => {
   assert.deepEqual(names(fx), ['skip'])
 })
 
-test('parts cannot be hovered or selected while the mask is whole', () => {
+test('parts cannot be hovered or selected while the heart is closed', () => {
   assert.deepEqual(step(home, { t: 'select', at: { kind: 'part', key: 'feed' } })[1], [])
   assert.equal(step(home, { t: 'hover', at: { kind: 'part', key: 'feed' } })[0].hover, null)
 })
@@ -61,4 +61,13 @@ test('a dialog blocks the scene but never traps a drag', () => {
 test('clicking empty space clears a highlight, but not the one a panel is showing', () => {
   assert.deepEqual(names(step({ ...home, lit: true }, { t: 'select', at: null })[1]), ['dark'])
   assert.deepEqual(step({ ...home, lit: true, panel: 'timeline' }, { t: 'select', at: null })[1], [])
+})
+
+test('the next topic lights up and counts as moved; overview puts everything back at once', () => {
+  const [s, fx] = run(home, { t: 'cycle', by: 1 })
+  assert.deepEqual([s.lit, s.moved, names(fx)], [true, true, ['hover', 'cycle']])
+  const [end, all] = run({ ...s, open: true }, { t: 'overview' })
+  assert.deepEqual(end, home)
+  assert.deepEqual(names(all), ['explode', 'hover', 'dark', 'home'])
+  assert.deepEqual(step({ ...home, owner: 'mouse' }, { t: 'cycle', by: 1 })[1], [])
 })
