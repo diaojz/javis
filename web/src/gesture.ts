@@ -1,7 +1,7 @@
 /** Turns hand landmarks into one gesture at a time. Pure: feed it frames with timestamps, get events back.
  *  Works with displacement and real time, never "per frame", so 15 fps and 60 fps cameras feel the same. */
 export interface P { x: number; y: number; z?: number }
-export type Mode = 'none' | 'point' | 'pinch' | 'turn' | 'zoom' | 'pull' | 'fourth' | 'back' | 'swipe' | 'lift' | 'gather'
+export type Mode = 'none' | 'point' | 'pinch' | 'turn' | 'zoom' | 'pull' | 'fourth' | 'back' | 'swipe' | 'gather' | 'bloom' | 'clench' | 'cross'
 /** sensing = seen but not yet acting, active = acting, lost = the hand just disappeared and everything is held still. */
 export type Stage = 'none' | 'sensing' | 'active' | 'lost'
 export type GEvent =
@@ -18,7 +18,8 @@ export type GEvent =
   | { t: 'drop' }
   | { t: 'back' }
   | { t: 'swipe'; by: 1 | -1 }
-  | { t: 'lift'; x: number; y: number }
+  /** A fist opens on the spot / an open hand closes / two hands form an X. */
+  | { t: 'bloom' } | { t: 'clench' } | { t: 'cross' }
   | { t: 'gather' }
 export interface Reading { mode: Mode; stage: Stage; progress: number; hands: P[][]; cursor: { x: number; y: number } | null; events: GEvent[] }
 
@@ -27,10 +28,13 @@ export const TUNE = {
   /** Tip-to-wrist over middle-joint-to-wrist. Above = straight, below = curled. */
   straightIn: 1.18, straightOut: 1.08, curledIn: 0.95, curledOut: 1.06,
   /** How long a pose must last before it counts, in ms. */
-  wait: { point: 50, pinch: 30, zoom: 60, pull: 140, fourth: 140, back: 700, lift: 120 } as Record<string, number>,
+  wait: { point: 50, pinch: 30, zoom: 60, pull: 140, fourth: 140, back: 700 } as Record<string, number>,
   drag: 0.028, tap: 600, still: 0.045, spread: 0.05, travel: 0.34, lost: 200,
-  /** Swipe: this far within this time, clearly sideways. Lift: this far up. Gather: this much closer. */
-  swipe: 0.2, swipeMs: 380, calm: 320, lift: 0.085, gather: 0.15, level: 0.72,
+  /** Swipe: this far within this time, clearly sideways.  Gather: this much closer. */
+  swipe: 0.2, swipeMs: 380, calm: 320, gather: 0.15, level: 0.72,
+  /** Opening or closing the hand: hold the first shape this long, change within `flip`, stay within `stay`.
+   *  A card ignores its own opening gesture for `settle`. An X must last `cross`. */
+  hold: 80, flip: 650, stay: 0.1, settle: 500, cross: 200,
   /** A pointing finger may be misread for a moment, and bends just before it pinches. */
   grace: 160, closing: 450,
   minCutoff: 1.3, beta: 9,
@@ -53,7 +57,9 @@ export class OneEuro {
   }
 }
 
-interface Hand { ratio: number; rest: boolean; level: boolean; way: { t: number; x: number; y: number }[]; seen: number; at: P; filters: OneEuro[]; pts: P[]; pinched: boolean; straight: boolean[]; curled: boolean[]; trail: { t: number; x: number; y: number }[] }
+/** How long one shape has been held, and where it began. */
+interface Held { since: number; last: number; x: number; y: number }
+interface Hand { shut: Held | null; wide: Held | null; ratio: number; rest: boolean; level: boolean; way: { t: number; x: number; y: number }[]; seen: number; at: P; filters: OneEuro[]; pts: P[]; pinched: boolean; straight: boolean[]; curled: boolean[]; trail: { t: number; x: number; y: number }[] }
 const FINGERS = [[8, 6], [12, 10], [16, 14], [20, 18]]
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 
@@ -77,6 +83,16 @@ export class Recognizer {
   }
   /** Whether the heart is open now, so that a new pull starts from there. */
   open = false
+  /** A memory is chosen, so opening a fist means something. */
+  picked = false
+  /** A card covers the scene: only the gestures that close it are read, everything else would act on what is hidden. */
+  get card() { return this.covered }
+  set card(v: boolean) { if (v !== this.covered) { this.covered = v; this.coveredAt = -1; this.fresh = false; this.crossed = null } }
+  private covered = false
+  private coveredAt = -1
+  /** False from the moment a card opens or closes until the fist is let go: one movement must not both close and reopen. */
+  private fresh = true
+  private crossed: { since: number; last: number } | null = null
   private hands: Hand[] = []
   private mode: Mode = 'none'
   private want: Mode = 'none'
@@ -99,7 +115,9 @@ export class Recognizer {
     this.aspect = aspect; this.now = t
     const events: GEvent[] = []
     this.track(t, raw, world)
-    const live = this.hands.filter(h => h.seen === t), held = this.mode !== 'none'
+    const live = this.hands.filter(h => h.seen === t)
+    if (this.covered) return this.cover(t, live, events)
+    const held = this.mode !== 'none'
     const need = this.mode === 'zoom' || this.mode === 'pull' ? 2 : 1
 
     if (held && live.length < need) {
@@ -117,6 +135,13 @@ export class Recognizer {
     this.hands = live
     if (!live.length) { this.want = 'none'; this.armed = true; if (this.pointing) { this.pointing = false; events.push({ t: 'away' }) } return this.view('none', 0, events) }
 
+    this.flex(t, live)
+    if (this.picked && live.length === 1 && this.bloomed(t, live[0])) {
+      if (this.mode !== 'none' && this.mode !== 'point') events.push({ t: 'drop' })
+      if (this.pointing) { this.pointing = false; events.push({ t: 'away' }) }
+      events.push({ t: 'bloom' }); this.end(); return this.view('active', 1, events, 'bloom')
+    }
+
     if (held && this.mode !== 'none' && this.hold(t, live, events)) return this.view('active', 1, events)
 
     const by = this.swiped(t, live)
@@ -130,16 +155,8 @@ export class Recognizer {
     if (pose === 'none') return this.view('none', 0, events)
     // A palm that drifts is just a hand passing by.
     if (pose === 'back') { const p = this.palm(live[0]); if (this.gap(p, this.from) > TUNE.still) { this.since = t; this.begin(live, t) } }
-    // Only rising counts: start again from the lowest point.
-    if (pose === 'lift') { const y = this.palm(live[0]).y; if (y > this.from.y) this.from.y = y }
     const progress = clamp((t - this.since) / TUNE.wait[pose])
     if (progress < 1) return this.view('sensing', progress, events)
-    if (pose === 'lift') {
-      const p = this.palm(live[0]), up = (this.from.y - p.y) / TUNE.lift
-      if (up < 1) return this.view('sensing', clamp(up), events)
-      if (this.pointing) { this.pointing = false; events.push({ t: 'away' }) }
-      events.push({ t: 'lift', ...this.screen(p) }); this.end(); return this.view('active', 1, events, 'lift')
-    }
     if (pose === 'pull') {
       const d = this.apart(live)
       if (!this.open && d < this.from.d) {              // nothing to close: two palms coming together gather everything in
@@ -201,6 +218,8 @@ export class Recognizer {
       case 'fourth': {
         if (!this.fist(a, true)) { out.push({ t: 'release', vx: 0, vy: 0 }); return this.end() }
         const p = this.palm(a)
+        // A fist that stays put may be about to open, so the scene waits for a real movement.
+        if (!this.path.length) { if (this.gap(p, this.from) < 0.02) return true; this.path.push({ t, dx: 0, dy: 0 }); this.last.x = p.x }
         out.push({ t: 'fourth', d: this.last.x - p.x }); this.last.x = p.x
         return true
       }
@@ -237,8 +256,7 @@ export class Recognizer {
     if (b && this.flat(a) && this.flat(b)) return 'pull'
     if (a.pinched || b?.pinched) return 'pinch'
     if (this.fist(a) || (b && this.fist(b))) return this.fist(a) ? 'fourth' : 'none'
-    if (!b && a.level && this.flat(a, true)) return 'lift'
-    if (!b && this.flat(a)) return 'back'
+    if (!b && this.flat(a) && !a.level) return 'back'
     return a.straight[0] && !a.straight[2] && !a.straight[3] ? 'point' : 'none'
   }
   private flat(h: Hand, loose = false) { return !h.pinched && h.straight.filter(Boolean).length >= (loose ? 3 : 4) }
@@ -253,6 +271,60 @@ export class Recognizer {
     if (this.mode === 'pull') { const v = this.from.v + (this.last.d - this.from.d) / TUNE.travel; this.from.v = clamp(v); this.from.d = this.apart(live) }
     this.from.x += p.x - this.last.x; this.from.y += p.y - this.last.y
     this.last = { x: p.x, y: p.y, d: live.length > 1 ? this.apart(live) : 0 }; this.path = []
+  }
+
+  /** Remember since when each hand has been a fist or wide open. */
+  private flex(t: number, live: Hand[]) {
+    if (!live.some(h => this.fist(h))) this.fresh = true
+    for (const h of live) {
+      const p = this.palm(h), on = (was: Held | null): Held => was && t - was.last <= 120 ? { ...was, last: t } : { since: t, last: t, x: p.x, y: p.y }
+      if (this.fist(h) && this.fresh) h.shut = on(h.shut)
+      if (this.flat(h)) h.wide = on(h.wide)
+    }
+  }
+  private bloomed(t: number, h: Hand) {
+    const a = h.shut, b = h.wide
+    if (!a || !b || b.last !== t || t - b.since < 45 || a.last - a.since < TUNE.hold || b.since < a.last || b.since - a.last > TUNE.flip) return false
+    return this.gap(this.palm(h), a) < TUNE.stay
+  }
+  private clenched(t: number, h: Hand) {
+    const a = h.wide, b = h.shut
+    return !!a && !!b && b.last === t && t - b.since >= 45 && a.last - a.since >= TUNE.hold && b.since >= a.last && b.since - a.last <= TUNE.flip
+  }
+  /** Reading while a card is open. */
+  private cover(t: number, live: Hand[], events: GEvent[]): Reading {
+    if (this.coveredAt < 0) {
+      this.coveredAt = t
+      if (this.mode !== 'none' && this.mode !== 'point') events.push({ t: 'drop' })
+      if (this.pointing) events.push({ t: 'away' })
+      this.pointing = false; this.mode = this.want = 'none'; this.lostAt = -1
+      for (const h of this.hands) h.shut = h.wide = null
+    }
+    this.armed = false
+    if (!live.length) this.fresh = true
+    this.flex(t, live)
+    // Crossed hands hide each other, so one may drop out for a moment without ending the X.
+    if (live.length > 1 && this.isX(live[0], live[1])) this.crossed = { since: this.crossed?.since ?? t, last: t }
+    else if (this.crossed && (live.length > 1 || t - this.crossed.last > TUNE.lost)) this.crossed = null
+    if (t - this.coveredAt < TUNE.settle) return this.view('none', 0, events)
+    const did = this.crossed && t - this.crossed.since >= TUNE.cross ? 'cross' : live.some(h => this.clenched(t, h)) ? 'clench' : null
+    if (did) {
+      events.push({ t: did }); this.crossed = null; this.fresh = false; this.end()
+      for (const h of this.hands) h.shut = h.wide = null
+      return this.view('active', 1, events, did)
+    }
+    return this.crossed ? this.view('sensing', clamp((t - this.crossed.since) / TUNE.cross), events, 'cross') : this.view('none', 0, events)
+  }
+  /** Do the two hands, each drawn as a line from forearm to fingertips, cross at a clear angle? */
+  private isX(a: Hand, b: Hand) {
+    const line = (h: Hand) => {
+      const w = h.pts[0], m = h.pts[9], dx = m.x - w.x, dy = (m.y - w.y) / this.aspect
+      return { x: w.x - dx * 1.2, y: w.y / this.aspect - dy * 1.2, dx: dx * 3.2, dy: dy * 3.2 }
+    }
+    const p = line(a), q = line(b), det = p.dx * q.dy - p.dy * q.dx, size = Math.hypot(p.dx, p.dy) * Math.hypot(q.dx, q.dy)
+    if (!size || Math.abs(det) / size < 0.7) return false
+    const u = ((q.x - p.x) * q.dy - (q.y - p.y) * q.dx) / det, v = ((q.x - p.x) * p.dy - (q.y - p.y) * p.dx) / det
+    return u > 0 && u < 1 && v > 0 && v < 1
   }
 
   private gap(a: P, b: P) { return Math.hypot(a.x - b.x, (a.y - b.y) / this.aspect) }
@@ -283,7 +355,7 @@ export class Recognizer {
       let k = -1, best = 0.3
       free.forEach((h, i) => { const d = this.gap(h.at, at); if (d < best) { best = d; k = i } })
       const h = k >= 0 ? free.splice(k, 1)[0]
-        : { ratio: 1, rest: false, level: false, way: [], seen: 0, at, filters: Array.from({ length: 42 }, () => new OneEuro()), pts: [], pinched: false, straight: [false, false, false, false], curled: [false, false, false, false], trail: [] } as Hand
+        : { shut: null, wide: null, ratio: 1, rest: false, level: false, way: [], seen: 0, at, filters: Array.from({ length: 42 }, () => new OneEuro()), pts: [], pinched: false, straight: [false, false, false, false], curled: [false, false, false, false], trail: [] } as Hand
       h.seen = t; h.at = at
       h.pts = pts.map((p, i) => ({ x: h.filters[i * 2].next(p.x, t), y: h.filters[i * 2 + 1].next(p.y, t), z: p.z ?? 0 }))
       // Shape is judged on raw points: filtering would only delay it, and hysteresis already steadies it.

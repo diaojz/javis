@@ -2,7 +2,7 @@ import type { Machine, Source } from './machine'
 import type { Stage } from './stage'
 
 /** Mouse, touch and keyboard, translated into the same actions the hands use. */
-export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Machine, help: () => void) {
+export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Machine, help: () => void, find: () => void) {
   const ps = new Map<number, { x: number; y: number }>(), W = () => innerWidth, H = () => innerHeight
   let moved = 0, by: Source = 'mouse', most = 0, hover = 0, trail: { t: number; x: number; y: number }[] = []
   const centre = () => { const v = [...ps.values()]; return { x: v.reduce((n, p) => n + p.x, 0) / v.length, y: v.reduce((n, p) => n + p.y, 0) / v.length } }
@@ -50,6 +50,7 @@ export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Mach
   }, { passive: false })
 
   addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === 'KeyK' && !e.isComposing && !document.querySelector('dialog[open]')) { e.preventDefault(); find(); return }
     if (e.isComposing || e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey) return
     if (document.querySelector('dialog[open]')) return            // the dialog closes itself on Escape
     const el = e.target as HTMLElement, typing = el.matches?.('input,textarea,select,[contenteditable]')
@@ -72,8 +73,8 @@ export function bindInput(canvas: HTMLCanvasElement, stage: Stage, machine: Mach
         if (id !== null) machine.send({ t: 'hover', at: { kind: 'memory', id } })
         break
       }
-      case 'Enter': case 'Space': if (onButton) return; machine.send({ t: 'select', at: machine.state.hover ?? { kind: 'heart' } }); break
-      case 'Slash': if (!e.shiftKey) return; help(); break
+      case 'Enter': case 'Space': if (onButton) return; machine.send({ t: 'select', by: 'key', at: machine.state.hover ?? (machine.state.pick !== null ? { kind: 'memory', id: machine.state.pick } : null) ?? { kind: 'heart' } }); break
+      case 'Slash': if (e.shiftKey) help(); else find(); break
       default: return
     }
     e.preventDefault()

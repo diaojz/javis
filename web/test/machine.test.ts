@@ -71,3 +71,18 @@ test('the next topic lights up and counts as moved; overview puts everything bac
   assert.deepEqual(names(all), ['explode', 'hover', 'dark', 'home'])
   assert.deepEqual(step({ ...home, owner: 'mouse' }, { t: 'cycle', by: 1 })[1], [])
 })
+
+test('a memory is chosen first and opened second; a hand opens it only by the opening gesture', () => {
+  const at = { kind: 'memory', id: 3 } as const
+  const [s, fx] = step(home, { t: 'select', at, by: 'hand' })
+  assert.deepEqual(names(fx), ['pick'])
+  assert.deepEqual(step(s, { t: 'select', at, by: 'hand' })[1], [])
+  assert.deepEqual(names(step(s, { t: 'select', at, by: 'mouse' })[1]), ['memory'])
+  assert.deepEqual(step(s, { t: 'reveal' })[1], [{ do: 'memory', id: 3 }])
+  assert.deepEqual(step(home, { t: 'reveal' })[1], [])
+  assert.deepEqual(names(step(home, { t: 'select', at, by: 'key' })[1]), ['memory'])
+  const shown = run(s, { t: 'modal', on: true })[0]
+  assert.equal(step(shown, { t: 'back' })[0].pick, null)
+  assert.equal(step(s, { t: 'back' })[0].pick, null)
+  assert.equal(step(s, { t: 'select', at: null })[0].pick, null)
+})

@@ -22,15 +22,18 @@ export interface State {
   /** The view is no longer where it started. */
   moved: boolean
   hover: Target
+  /** The memory that was chosen but not opened yet. Opening always takes a second, different step. */
+  pick: number | null
   /** Whoever is dragging right now. Nobody else can move the scene meanwhile. */
   owner: Source | null
 }
-export const START: State = { intro: true, open: false, pull: null, panel: '', modal: false, lit: false, moved: false, hover: null, owner: null }
+export const START: State = { intro: true, open: false, pull: null, panel: '', modal: false, lit: false, moved: false, hover: null, pick: null, owner: null }
 
 export type Action =
   | { t: 'ready' }                                        // the opening has finished by itself
   | { t: 'hover'; at: Target }
-  | { t: 'select'; at: Target }
+  | { t: 'select'; at: Target; by?: Source }
+  | { t: 'reveal' }                                       // open the chosen memory
   | { t: 'toggle' }                                       // open or close the heart
   | { t: 'back' }
   | { t: 'grab'; by: Source }
@@ -54,6 +57,7 @@ export type Effect =
   | { do: 'show'; key: string }
   | { do: 'hide' }
   | { do: 'close' }
+  | { do: 'pick'; id: number }
   | { do: 'memory'; id: number }
   | { do: 'island'; c: number }
   | { do: 'cycle'; by: 1 | -1 }
@@ -71,8 +75,8 @@ export const same = (a: Target, b: Target) => a === b || (!!a && !!b && a.kind =
   && (a as { id?: number }).id === (b as { id?: number }).id && (a as { c?: number }).c === (b as { c?: number }).c && (a as { key?: string }).key === (b as { key?: string }).key)
 
 /** What "back" would do now. Also drives the hint next to the back button. */
-export function layer(s: State): 'intro' | 'modal' | 'panel' | 'open' | 'lit' | 'moved' | null {
-  return s.intro ? 'intro' : s.modal ? 'modal' : s.panel ? 'panel' : s.open || s.pull !== null ? 'open' : s.lit ? 'lit' : s.moved ? 'moved' : null
+export function layer(s: State): 'intro' | 'modal' | 'panel' | 'pick' | 'open' | 'lit' | 'moved' | null {
+  return s.intro ? 'intro' : s.modal ? 'modal' : s.panel ? 'panel' : s.pick !== null ? 'pick' : s.open || s.pull !== null ? 'open' : s.lit ? 'lit' : s.moved ? 'moved' : null
 }
 
 export function step(s: State, a: Action): [State, Effect[]] {
@@ -81,12 +85,13 @@ export function step(s: State, a: Action): [State, Effect[]] {
     case 'ready': return s.intro ? [{ ...s, intro: false }, []] : none
     case 'reset': return [{ ...START, intro: s.intro }, [{ do: 'explode', to: 0 }, { do: 'home' }, { do: 'hover', at: null }]]
     case 'panel': return s.panel === a.key ? none : [{ ...s, panel: a.key, lit: a.key ? s.lit : false }, []]
-    case 'modal': return s.modal === a.on ? none : [{ ...s, modal: a.on, hover: null }, a.on ? [{ do: 'hover', at: null }] : []]
+    case 'modal': return s.modal === a.on ? none : [{ ...s, modal: a.on, hover: null, pick: a.on ? s.pick : null }, [{ do: 'hover', at: null }]]
     case 'lit': return s.lit === a.on ? none : [{ ...s, lit: a.on }, []]
     case 'back': switch (layer(s)) {
       case 'intro': return [{ ...s, intro: false }, [{ do: 'skip' }]]
-      case 'modal': return [{ ...s, modal: false }, [{ do: 'close' }]]
+      case 'modal': return [{ ...s, modal: false, pick: null }, [{ do: 'close' }, { do: 'hover', at: null }]]
       case 'panel': return [{ ...s, panel: '', lit: false }, [{ do: 'hide' }, { do: 'dark' }]]
+      case 'pick': return [{ ...s, pick: null, hover: null }, [{ do: 'hover', at: null }]]
       case 'open': return [{ ...s, open: false, pull: null, owner: null, hover: null }, [{ do: 'explode', to: 0 }, { do: 'hover', at: null }]]
       case 'lit': return [{ ...s, lit: false }, [{ do: 'dark' }]]
       case 'moved': return [{ ...s, moved: false }, [{ do: 'home' }]]
@@ -105,14 +110,20 @@ export function step(s: State, a: Action): [State, Effect[]] {
     case 'toggle': return [{ ...s, open: !s.open, pull: null }, [{ do: 'explode', to: s.open ? 0 : 1 }]]
     case 'select': {
       const at = a.at
+      if (!at && s.pick !== null) return [{ ...s, pick: null }, [{ do: 'hover', at: null }]]
       if (!at) return s.lit && !s.panel ? [{ ...s, lit: false }, [{ do: 'dark' }]] : none
       if (at.kind === 'heart') return step(s, { t: 'toggle' })
       if (at.kind === 'part') return s.open ? [{ ...s, panel: at.key }, [{ do: 'show', key: at.key }]] : none
-      if (at.kind === 'memory') return [s, [{ do: 'memory', id: at.id }]]
-      return [{ ...s, lit: true, moved: true }, [{ do: 'island', c: at.c }]]
+      if (at.kind === 'memory') {
+        // The keyboard walks to one memory on purpose. A pointer may land on a neighbour, so it chooses first; a hand never opens by pointing.
+        if (a.by === 'key' || (s.pick === at.id && a.by !== 'hand')) return [{ ...s, pick: at.id }, [{ do: 'memory', id: at.id }]]
+        return s.pick === at.id ? none : [{ ...s, pick: at.id }, [{ do: 'pick', id: at.id }]]
+      }
+      return [{ ...s, lit: true, moved: true, pick: null }, [{ do: 'island', c: at.c }]]
     }
-    case 'cycle': return s.owner || s.open ? none : [{ ...s, lit: true, moved: true, hover: null }, [{ do: 'hover', at: null }, { do: 'cycle', by: a.by }]]
-    case 'overview': return [{ ...s, open: false, pull: null, owner: null, hover: null, lit: false, moved: false }, [{ do: 'explode', to: 0 }, { do: 'hover', at: null }, { do: 'dark' }, { do: 'home' }]]
+    case 'reveal': return s.pick === null ? none : [s, [{ do: 'memory', id: s.pick }]]
+    case 'cycle': return s.owner || s.open ? none : [{ ...s, lit: true, moved: true, hover: null, pick: null }, [{ do: 'hover', at: null }, { do: 'cycle', by: a.by }]]
+    case 'overview': return [{ ...s, open: false, pull: null, owner: null, hover: null, pick: null, lit: false, moved: false }, [{ do: 'explode', to: 0 }, { do: 'hover', at: null }, { do: 'dark' }, { do: 'home' }]]
     case 'grab': {
       if (s.owner === a.by) return none
       // A real mouse or finger is deliberate, so it may take over from a tracked hand. Never the other way round.

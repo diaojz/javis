@@ -158,13 +158,48 @@ test('a hand flying in from the side does not swipe', () => {
   assert.ok(!p.names().includes('swipe'), p.names().join())
 })
 
-test('a level palm that rises lifts once; holding it level does nothing', () => {
-  const p = play3(new Play(), 900, () => ({ img: hand('flat', 0.5, 0.6), tilt: 85 }))
-  assert.equal(p.events.length, 0)
-  play3(p, 500, k => ({ img: hand('flat', 0.5, 0.6 - 0.15 * k), tilt: 85 }))
-  assert.deepEqual(p.names(), ['lift'])
-  play3(p, 1500, () => ({ img: hand('flat', 0.5, 0.45), tilt: 85 }))
-  assert.deepEqual(p.names(), ['lift'])
+/** Turned about the wrist-and-palm centre, for hands that cross. */
+const tilt = (h: P[], deg: number): P[] => {
+  const a = deg * Math.PI / 180, o = h[0]
+  return h.map(p => { const x = p.x - o.x, y = (p.y - o.y) * 0.75; return { x: o.x + x * Math.cos(a) - y * Math.sin(a), y: o.y + (x * Math.sin(a) + y * Math.cos(a)) / 0.75, z: 0 } })
+}
+const still = (s: Shape, x = 0.5) => () => [hand(s, x, 0.5)]
+
+test('a fist that opens on the spot blooms once, at any frame rate, and only when something is chosen', () => {
+  for (const fps of [15, 30, 60]) {
+    const go = (picked: boolean) => { const p = new Play(fps); p.r.picked = picked; return p.go(300, still('fist')).go(130, still('rest')).go(1500, still('flat')).names() }
+    assert.equal(go(true).filter(n => n === 'bloom').length, 1, String(fps))
+    assert.ok(!go(true).includes('back') && !go(true).includes('fourth'))
+    assert.ok(!go(false).includes('bloom'))
+  }
+})
+test('an open hand, a passing hand or a fist that travelled does not bloom', () => {
+  const p = new Play(); p.r.picked = true
+  p.go(500, still('flat')).go(300, still('rest')).go(400, still('point')).go(300, still('flat'))
+  assert.ok(!p.names().includes('bloom'))
+  const q = new Play(); q.r.picked = true
+  q.go(200, still('fist')).go(400, k => [hand('fist', 0.5 + 0.2 * k, 0.5)]).go(400, still('flat', 0.7))
+  assert.ok(!q.names().includes('bloom'))
+})
+test('with a card open: closing the hand closes it, and letting that fist go does not reopen it', () => {
+  const p = new Play(); p.r.picked = true; p.go(300, still('fist')).go(200, still('flat'))
+  assert.deepEqual(p.names().filter(n => n === 'bloom'), ['bloom'])
+  p.r.card = true; p.events = []
+  p.go(900, still('flat')); assert.deepEqual(p.names(), [])
+  p.go(130, still('rest')).go(200, still('fist')); assert.deepEqual(p.names(), ['clench'])
+  p.r.card = false; p.go(400, still('fist')).go(130, still('rest')).go(600, still('flat'))
+  assert.deepEqual(p.names(), ['clench'])
+})
+test('with a card open: an X closes it, even if one hand vanishes behind the other; hands side by side do not', () => {
+  const x = () => [tilt(hand('flat', 0.45, 0.5), 40), tilt(hand('flat', 0.55, 0.5), -40)]
+  const p = new Play(); p.r.card = true
+  p.go(700, () => [hand('flat', 0.35, 0.5), hand('flat', 0.65, 0.5)]); assert.deepEqual(p.names(), [])
+  p.go(100, x).go(60, () => [x()[0]]).go(200, x); assert.deepEqual(p.names(), ['cross'])
+})
+test('a card hides the scene from every other gesture', () => {
+  const p = new Play().go(300, still('pinch')); p.r.card = true; p.events = []
+  p.go(600, k => [hand('pinch', 0.5 - 0.3 * k, 0.5)]).go(300, still('point')).go(900, still('rest'))
+  assert.ok(p.names().every(n => n === 'drop'), p.names().join())
 })
 
 test('two palms coming together gather when closed, and still close the heart when open', () => {

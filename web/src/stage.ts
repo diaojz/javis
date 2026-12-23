@@ -223,8 +223,6 @@ export class Stage {
     this.project(v.copy(ORIGIN))
     return Math.hypot(v.x - x, v.y - y) < Math.max(24, innerHeight * 0.62 / this.tree.u.uDist.value * 0.62) ? { kind: 'heart' } : null
   }
-  /** The memory closest to this point, however far. */
-  nearest(x: number, y: number): Target { for (const r of [40, 90, 200]) { const t = this.pick(x, y, r); if (t?.kind === 'memory') return t } return null }
   /** Screen position of a target, for snapping and tooltips. */
   spot(t: Target): { x: number; y: number } | null {
     const v = this.v

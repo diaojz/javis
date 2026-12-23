@@ -53,9 +53,11 @@ export const post = async <T>(p: string, b?: unknown): Promise<T> => (await raw(
 export const patch = async <T>(p: string, b: unknown): Promise<T> => (await raw('PATCH', p, b)).json()
 export const del = async <T>(p: string): Promise<T> => (await raw('DELETE', p)).json()
 
-/** POST /chat and yield its server-sent events. */
-export async function* chat(pid: string, text: string, mode: Mode, signal: AbortSignal): AsyncGenerator<[string, any]> {
-  const r = await raw('POST', `/p/${pid}/chat`, { text, mode }, signal)
+export const chat = (pid: string, text: string, mode: Mode, signal: AbortSignal) => events(`/p/${pid}/chat`, { text, mode }, signal)
+
+/** POST and yield the server-sent events that come back. */
+export async function* events(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<[string, any]> {
+  const r = await raw('POST', path, body, signal)
   const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader()
   let buf = ''
   while (true) {

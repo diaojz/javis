@@ -1,7 +1,8 @@
 import type { Quality } from './pace'
-import { del, get, patch, post, raw, KIND } from './api'
+import { del, events, get, patch, post, raw, KIND } from './api'
 import type { Claim, Distill, Doc, Interview, Job, Memory, Persona, Person, Portrait, Settings, Stats, System } from './api'
 import { act, clock, day, h, modal, num, size, toast } from './dom'
+import { pieces } from './find'
 import type { Stage } from './stage'
 import { record } from './voice'
 import type { Recording } from './voice'
@@ -18,11 +19,11 @@ export interface Ctx {
 /** A panel fills the drawer. `alive()` turns false once the drawer shows something else. */
 export type Panel = (c: Ctx, box: HTMLElement, alive: () => boolean, arg?: string) => void | Promise<void>
 
-export function memoryCard(c: Ctx, m: Memory) {
+export function memoryCard(c: Ctx, m: Memory, q = '') {
   return h('button', { class: 'memory', type: 'button', onclick: () => c.open(m.id) },
     m.thumb && h('img', { src: `/api/p/${c.pid}/thumb/${m.id}`, alt: '', loading: 'lazy' }),
     h('span', { class: 'meta' }, `${KIND[m.kind] ?? m.kind} · ${day(m.ts)} · ${m.title}`),
-    h('span', { class: 'excerpt' }, m.text))
+    h('span', { class: 'excerpt' }, pieces(m.text, q).map(p => p.hit ? h('mark', {}, p.s) : p.s)))
 }
 
 export function micButton(target: HTMLTextAreaElement | HTMLInputElement) {
@@ -149,14 +150,35 @@ const timeline: Panel = async (c, box, alive) => {
 }
 
 // ---------------------------------------------------------------- search
+interface Source { n: number; title: string; url: string }
+/** An answer with its marks turned into controls: [2] opens that memory, [W1] opens that web page. */
+function marked(c: Ctx, text: string, hits: Memory[], web: Source[]): Node[] {
+  return text.replace(/\*\*/g, '').split(/(\[W?\d+\])/).filter(Boolean).map(s => {
+    const m = /^\[(W?)(\d+)\]$/.exec(s), n = Number(m?.[2])
+    if (!m) return document.createTextNode(s)
+    if (m[1]) { const w = web.find(x => x.n === n); return w ? h('a', { class: 'cite web', href: w.url, title: w.title, target: '_blank', rel: 'noopener noreferrer' }, `W${n}`) : document.createTextNode('') }
+    const hit = hits[n - 1]
+    return hit ? h('button', { type: 'button', class: 'cite', 'aria-label': `查看记忆 ${n}`, onclick: () => c.open(hit.id) }, n) : document.createTextNode('')
+  })
+}
+
+/** Typing lists matching memories at once. Enter asks the model, which reads them and searches the web too. */
 const search: Panel = async (c, box, alive, arg) => {
-  const q = h('input', { type: 'search', placeholder: '人、地点、一句话，或「去年 5 月」', 'aria-label': '检索记忆' })
+  const demo = import.meta.env.MODE === 'demo'
+  const q = h('input', { type: 'search', maxlength: 1000, placeholder: '问一个问题，或输入人、地点、时间', 'aria-label': 'AI 搜索' })
+  const go = h('button', { type: 'submit' }, 'AI 搜索')
+  const net = h('input', { type: 'checkbox' })
+  net.checked = !demo && localStorage.getItem('search-web') !== '0'; net.disabled = demo
+  net.addEventListener('change', () => localStorage.setItem('search-web', net.checked ? '1' : '0'))
   const kind = h('select', { 'aria-label': '类型' }, h('option', { value: '' }, '全部类型'), Object.keys(c.stats.kinds).map(k => h('option', { value: k }, KIND[k] ?? k)))
   const who = h('select', { 'aria-label': '人物' }, h('option', { value: '' }, '所有人'), c.stats.people_top.filter(p => !p.self).map(p => h('option', { value: p.name }, p.name)))
   if (arg && ![...who.options].some(o => o.value === arg)) who.append(h('option', { value: arg }, arg))
+  const reply = h('section', { class: 'reply', hidden: true, 'aria-label': 'AI 答案' })
   const info = h('p', { class: 'hint' }), list = h('div', { class: 'list' })
-  let turn = 0
+  let turn = 0, t = 0, asking: AbortController | null = null
+
   const run = async () => {
+    clearTimeout(t)
     const my = ++turn, text = q.value.trim() || who.value
     if (!text) { list.replaceChildren(); info.textContent = ''; c.sky.highlight(null); return }
     const p = new URLSearchParams({ q: text, k: '40' })
@@ -165,15 +187,71 @@ const search: Panel = async (c, box, alive, arg) => {
     try {
       const r = await get<{ hits: Memory[]; total: number; ms: number }>(`/p/${c.pid}/search?${p}`)
       if (my !== turn || !alive()) return
-      info.textContent = `${num(r.total)} 段里找到最相关的 ${r.hits.length} 段，用时 ${Math.round(r.ms)} 毫秒`
-      list.replaceChildren(...r.hits.map(m => memoryCard(c, m)))
+      info.textContent = r.hits.length ? `本地找到 ${r.hits.length} 段相关记忆 · ↑ ↓ 选择，Enter 打开` : '本地没有相关记忆，可以按 Enter 让 AI 联网找。'
+      list.replaceChildren(...r.hits.map(m => memoryCard(c, m, text)))
       c.sky.highlight(r.hits.map(m => m.id))
     } catch (e) { toast((e as Error).message, true) }
   }
-  let t = 0
+
+  const ask = async () => {
+    const text = q.value.trim()
+    if (asking) return asking.abort()
+    if (!text) return q.focus()
+    const mine = asking = new AbortController(), pid = c.pid
+    // Leaving the panel stops the work, and with it the cost.
+    const watch = window.setInterval(() => { if (!alive()) mine.abort() }, 500)
+    const state = h('p', { class: 'state' }, '正在翻找记忆'), out = h('div', { class: 'answer typing', 'aria-live': 'polite' }), foot = h('div', { class: 'sources' })
+    let hits: Memory[] = [], web: Source[] = [], full = '', shown = 0, raf = 0
+    reply.hidden = false; reply.replaceChildren(state, out, foot); go.textContent = '停止'
+    // Tokens arrive in bursts; showing them at an even pace reads as one stream.
+    const draw = () => {
+      raf = 0
+      if (shown >= full.length) return
+      shown = Math.min(full.length, shown + Math.max(2, Math.ceil((full.length - shown) / 14)))
+      out.replaceChildren(...marked(c, full.slice(0, shown).replace(/\[W?\d*$/, ''), hits, web))
+      raf = requestAnimationFrame(draw)
+    }
+    try {
+      for await (const [ev, d] of events(`/p/${pid}/ask`, { text, web: net.checked, kind: kind.value || null, person: who.value || null }, mine.signal)) {
+        if (ev === 'recall') { hits = d.hits; c.sky.highlight(hits.map(m => m.id)) }
+        else if (ev === 'step') state.textContent = d
+        else if (ev === 'queries') { state.textContent = '正在联网搜索'; foot.append(h('p', { class: 'hint' }, `搜索词：${(d as string[]).join(' / ')}`)) }
+        else if (ev === 'sources') { web = d; foot.append(...web.map(w => h('a', { href: w.url, target: '_blank', rel: 'noopener noreferrer' }, h('b', {}, `W${w.n}`), w.title))) }
+        else if (ev === 'offline') foot.append(h('p', { class: 'warn' }, `这次没有联网：${d}`))
+        else if (ev === 'token') { full += d; state.hidden = true; raf ||= requestAnimationFrame(draw) }
+        else if (ev === 'error') throw new Error(d.message)
+      }
+      if (web.length && full && alive()) {
+        const save = h('button', { type: 'button', class: 'ghost', onclick: act(async () => {
+          const body = `问：${text}\n\n${full.replace(/\s?\[\d+\]/g, '')}\n\n来源：\n${web.map(w => `[W${w.n}] ${w.title} ${w.url}`).join('\n')}`
+          const r = await post<{ duplicate?: boolean }>(`/p/${pid}/note`, { text: body, title: `【资料】${text.slice(0, 60)}` })
+          save.replaceWith(h('p', { class: 'hint' }, r.duplicate ? '之前已经存过了' : '已存入记忆，树上多了新的精灵'))
+          if (!r.duplicate && pid === c.pid) await c.refresh()
+        }) }, '存入记忆')
+        foot.append(save)
+      }
+    } catch (e) {
+      state.hidden = false; state.textContent = (e as Error).name === 'AbortError' ? '已停止' : (e as Error).message
+      state.classList.add('over')
+    } finally {
+      clearInterval(watch); cancelAnimationFrame(raf)
+      out.replaceChildren(...marked(c, full, hits, web)); out.classList.remove('typing')
+      asking = null; go.textContent = 'AI 搜索'
+    }
+  }
+
   q.addEventListener('input', () => { clearTimeout(t); t = window.setTimeout(run, 260) })
+  // Arrows walk the results; preventDefault keeps them from also turning the tree.
+  box.addEventListener('keydown', e => {
+    const at = e.target as HTMLElement, down = e.key === 'ArrowDown'
+    if (e.isComposing || (!down && e.key !== 'ArrowUp') || (at !== q && at.parentElement !== list)) return
+    e.preventDefault()
+    const to = at === q ? (down ? list.firstElementChild : null) : down ? at.nextElementSibling : at.previousElementSibling ?? q
+    ;(to as HTMLElement | null)?.focus()
+  })
   kind.addEventListener('change', run); who.addEventListener('change', run)
-  box.append(q, h('div', { class: 'row' }, kind, who), info, list)
+  box.append(h('form', { class: 'ask', onsubmit: (e: Event) => { e.preventDefault(); void ask() } }, q, go),
+    h('label', { class: 'net' }, net, demo ? '同时搜索互联网（体验版不可用）' : '同时搜索互联网'), h('div', { class: 'row' }, kind, who), reply, info, list)
   if (arg) { who.value = arg; await run() }
   q.focus()
 }
@@ -333,6 +411,6 @@ const settings: Panel = async (c, box, alive) => {
 }
 
 export const PANELS: Record<string, [string, Panel]> = {
-  feed: ['导入', feed], timeline: ['时间线', timeline], search: ['检索', search], people: ['关系', people],
+  feed: ['导入', feed], timeline: ['时间线', timeline], search: ['AI 搜索', search], people: ['关系', people],
   portrait: ['画像', portrait], interview: ['访谈', interview], settings: ['设置', settings],
 }

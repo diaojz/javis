@@ -460,18 +460,32 @@ class Ask(BaseModel):
     mode: str = Field("jarvis", pattern="^(jarvis|twin)$")
 
 
-@app.post("/api/p/{pid}/chat")
-def chat(pid: str, b: Ask):
-    v = V(pid)
+class Search(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    web: bool = True
+    kind: str | None = None
+    person: str | None = None
 
+
+def sse(events):
     def gen():
         try:
-            for ev, data in brain.chat(v, b.text.strip(), b.mode):
+            for ev, data in events:
                 yield f"event: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
         except Exception as e:
             traceback.print_exc()
             yield f"event: error\ndata: {json.dumps({'message': f'内部错误：{type(e).__name__}'}, ensure_ascii=False)}\n\n"
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/p/{pid}/chat")
+def chat(pid: str, b: Ask):
+    return sse(brain.chat(V(pid), b.text.strip(), b.mode))
+
+
+@app.post("/api/p/{pid}/ask")
+def ask(pid: str, b: Search):
+    return sse(brain.ask(V(pid), b.text.strip(), b.web, b.kind or None, b.person or None))
 
 
 if config.WEB.exists():

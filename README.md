@@ -19,6 +19,7 @@
   - macOS 本机数据连接（iMessage、通话记录、Chrome 历史，按需手动触发）
   - 内置虚构演示人物与模拟数据，零门槛体验
 - **本地混合检索**：`fastembed`（`bge-small-zh`）+ `usearch` 向量索引 + `jieba` 分词 + `bge-reranker-base` 重排。
+- **AI 搜索**：模型结合本地记忆与联网结果作答，逐条标注来源，可存回记忆。联网步骤只收到搜索词，不收到记忆原文；需要模型服务支持 Responses API 的 `web_search`。
 - **3D 记忆树与交互**：基于 Three.js 的发光神经树，每段记忆是垂丝末端的一个精灵；支持 MediaPipe 摄像头手势操作与本地/云端语音问答。
 - **灵活的模型接入**：支持任意 OpenAI 兼容 API，或完全离线的本机 Ollama。
 - **加密备份**：一键导出/恢复 AES-GCM 加密的 `.jarvis` 人物备份包。

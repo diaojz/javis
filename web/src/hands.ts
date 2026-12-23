@@ -2,7 +2,7 @@ import type { HandLandmarker } from '@mediapipe/tasks-vision'
 import { Recognizer } from './gesture'
 import type { P, Reading } from './gesture'
 
-const LABEL: Record<string, string> = { point: '指向', pinch: '捏合', turn: '旋转', zoom: '缩放', pull: '展开 / 收起', fourth: '第四维', back: '返回', swipe: '换主题', lift: '托起', gather: '回到总览' }
+const LABEL: Record<string, string> = { point: '指向', pinch: '捏合', turn: '旋转', zoom: '缩放', pull: '展开 / 收起', fourth: '第四维', back: '返回', swipe: '换主题', gather: '回到总览', bloom: '张开，打开记忆', clench: '握拳，关闭', cross: '双手比 X，关闭' }
 interface Found { t: number; hands: P[][]; world?: P[][] }
 /** Milliseconds between looks: with a hand in view, and after a while without one. */
 const BUSY = 1000 / 30, QUIET = 125
@@ -26,6 +26,9 @@ export class Hands {
 
   get on() { return !!this.cam }
   set open(v: boolean) { this.recognizer.open = v }
+  set picked(v: boolean) { this.recognizer.picked = v }
+  set card(v: boolean) { this.recognizer.card = v }
+  get card() { return this.recognizer.card }
   cancel() { this.recognizer.cancel() }
 
   async start() {
@@ -110,7 +113,7 @@ export class Hands {
   /** Three-state feedback: sensing (recognising), active (acting), lost (hand gone, holding still for a moment). */
   private say(r: Reading) {
     let s: string
-    if (!r.hands.length) s = '把手放到镜头前；食指指向，短捏选中，轻挥换主题'
+    if (!r.hands.length) s = this.card ? '张开手再握拳，或双手比 X，关闭卡片' : '把手放到镜头前；指住一个点选中它，握拳再张开打开它'
     else if (r.stage === 'lost') s = '没看到手，保持一下…'
     else if (r.mode === 'none') s = '看到了手'
     else if (r.stage === 'sensing') s = `识别中：${LABEL[r.mode] ?? r.mode}`

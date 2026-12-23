@@ -4,6 +4,7 @@ import type { Atlas, Job, Memory, Mode, Stats, System, Turn } from './api'
 import { act, clock, h, modal, num, toast } from './dom'
 import type { Effect, Target } from './machine'
 import { Machine } from './machine'
+import { holoCard } from './holo'
 import { bindInput } from './input'
 import type { Reading } from './gesture'
 import { Hands } from './hands'
@@ -40,7 +41,9 @@ function runEffect(e: Effect) {
     case 'skip': sky.skip(); break
     case 'explode': sky.explode(e.to); break
     case 'pull': sky.pull(e.v); break
-    case 'show': case 'hide': case 'close': break   // the state change already updates the drawer and dialogs
+    case 'show': case 'hide': break                 // the state change already updates the drawer
+    case 'close': [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].at(-1)?.close(); break
+    case 'pick': sky.ripple(e.id); sky.setHover({ kind: 'memory', id: e.id }); break
     case 'memory': sky.ripple(e.id); void openMemory(e.id); break
     case 'island': sky.highlight(sky.cluster(e.c), true); sky.visit(e.c); break
     case 'cycle': { const c = sky.next(e.by); if (c >= 0) { sky.highlight(sky.cluster(c), true); sky.visit(c) } break }
@@ -52,7 +55,7 @@ function runEffect(e: Effect) {
     case 'zoom': sky.zoom(e.f); break
     case 'throw': sky.throw(e.vx, e.vy); break
     case 'cancel': if (e.who === 'hand') hands.cancel(); break
-    case 'hover': sky.setHover(e.at); break
+    case 'hover': sky.setHover(e.at ?? chosen()); break
   }
 }
 
@@ -63,8 +66,8 @@ machine.onchange = s => {
     if (s.panel) renderDrawer(s.panel)
     insets()
   }
-  if (hands) hands.open = s.open
-  tooltip(s.hover)
+  if (hands) { hands.open = s.open; hands.picked = s.pick !== null; hands.card = s.modal }
+  tooltip(s.modal ? null : s.hover?.kind === 'memory' ? s.hover : s.hover ? null : chosen())
   document.body.classList.toggle('apart', s.open)
 }
 
@@ -72,6 +75,8 @@ machine.onchange = s => {
 const who = h('button', { class: 'who', type: 'button', 'aria-haspopup': 'dialog', onclick: switcher })
 const facts = h('p', { class: 'facts' })
 const llm = h('button', { class: 'llm', type: 'button', onclick: () => show('settings') })
+const mac = /Mac|iP/.test(navigator.platform)
+const findBtn = h('button', { type: 'button', class: 'find', title: `AI 搜索（/ 或 ${mac ? '⌘' : 'Ctrl '}K）`, 'aria-keyshortcuts': '/ Control+K Meta+K', onclick: find }, 'AI 搜索', h('kbd', {}, '/'))
 const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
 const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
 const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
@@ -93,8 +98,9 @@ function gestureGuide() {
   const m = modal('隔空操作',
     h('ol', { class: 'guide' },
       h('li', {}, '食指指向：精灵会朝指尖伸出触须，靠近就吸附'),
-      h('li', {}, '指向并短捏：选中'),
-      h('li', {}, '掌心向上托起：打开刚才指着的那段记忆'),
+      h('li', {}, '指住一个精灵停一下，或短捏：选中它，不会弹窗'),
+      h('li', {}, '握拳再张开五指：打开选中的记忆'),
+      h('li', {}, '张开手再握拳，或双手比 X：关闭卡片'),
       h('li', {}, '张开手掌左右轻挥：换到旁边的主题'),
       h('li', {}, '捏住拖动：绕着树走，松手保留惯性'),
       h('li', {}, '双手捏住拉开或合拢：缩放'),
@@ -119,7 +125,7 @@ const video = h('video', { muted: true, playsinline: true }), camState = h('span
 const camBox = h('div', { class: 'cam', hidden: true }, video, camState, h('div', {}, tuneBtn))
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
-const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm)), nav, talk, drawer, camBox, tip, dropHint]
+const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn), nav, talk, drawer, camBox, tip, dropHint]
 if (DEMO) {                                        // speech needs the local backend
   mic.hidden = voiceBtn.hidden = true
   shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
@@ -135,15 +141,19 @@ function onReading(r: Reading) {
     switch (ev.t) {
       case 'point': {
         const x = ev.x * innerWidth, y = ev.y * innerHeight, at = sky.pick(x, y, 38, machine.state.hover)
-        if (at?.kind === 'memory') aimed = { at, t: performance.now() }
+        // Resting on one memory chooses it. That is harmless: opening takes the fist-to-open-hand gesture.
+        const now = performance.now(), id = at?.kind === 'memory' && at.id !== machine.state.pick ? at.id : null
+        if (id !== aimed.id) aimed = { id, t: now }
+        else if (id !== null && now - aimed.t > DWELL) machine.send({ t: 'select', at, by: 'hand' })
         sky.aim(x, y)
         machine.send({ t: 'hover', at })
         snapCursor(r, x, y, at)
+        if (aimed.id !== null) cursor.style.setProperty('--p', Math.min(1, (now - aimed.t) / DWELL).toFixed(2))
         continue
       }
-      case 'away': sky.aim(null); machine.send({ t: 'hover', at: null }); break
+      case 'away': aimed = { id: null, t: 0 }; sky.aim(null); machine.send({ t: 'hover', at: null }); break
       case 'down': { const at = sky.pick(ev.x * innerWidth, ev.y * innerHeight, 38, machine.state.hover); machine.send({ t: 'hover', at }); break }
-      case 'tap': machine.send({ t: 'select', at: sky.pick(ev.x * innerWidth, ev.y * innerHeight, 38, machine.state.hover) }); break
+      case 'tap': machine.send({ t: 'select', by: 'hand', at: sky.pick(ev.x * innerWidth, ev.y * innerHeight, 38, machine.state.hover) }); break
       case 'grab': machine.send({ t: 'grab', by: 'hand' }); break
       case 'turn': machine.send({ t: 'turn', by: 'hand', dx: ev.dx, dy: ev.dy }); break
       case 'zoom': machine.send({ t: 'zoom', by: 'hand', f: ev.f }); break
@@ -154,13 +164,15 @@ function onReading(r: Reading) {
       case 'back': machine.send({ t: 'back' }); break
       case 'swipe': machine.send({ t: 'cycle', by: ev.by }); break
       case 'gather': machine.send({ t: 'overview' }); break
-      case 'lift': machine.send({ t: 'select', at: aimed && performance.now() - aimed.t < 4000 ? aimed.at : sky.nearest(ev.x * innerWidth, ev.y * innerHeight) }); break
+      case 'bloom': machine.send({ t: 'reveal' }); break
+      case 'clench': case 'cross': machine.send({ t: 'back' }); break
     }
   }
   if (!r.cursor) cursor.hidden = true
   else if (r.events.every(e => e.t !== 'point')) snapCursor(r, r.cursor.x * innerWidth, r.cursor.y * innerHeight, null)
 }
-let aimed: { at: Target; t: number } | null = null
+const DWELL = 650
+let aimed: { id: number | null; t: number } = { id: null, t: 0 }
 /** Two poses, a second and a half each: how wide this hand opens and how tightly it pinches. */
 function calibrate() {
   const line = h('p'), bar = h('progress', { max: 1, value: 0 }), m = modal('校准捏合', h('p', { class: 'hint' }, '每只手的比例不一样，量一次之后捏合会更准。'), line, bar)
@@ -178,7 +190,7 @@ function snapCursor(r: Reading, x: number, y: number, at: Target) {
   cursor.dataset.label = at ? '' : r.stage === 'sensing' ? '识别中' : r.stage === 'active' ? '已生效' : ''
 }
 if (!document.body.contains(cursor)) document.body.append(cursor)
-bindInput(document.getElementById('sky') as HTMLCanvasElement, sky, machine, help)
+bindInput(document.getElementById('sky') as HTMLCanvasElement, sky, machine, help, find)
 
 addEventListener('jarvis:modal', e => machine.send({ t: 'modal', on: !!(e as CustomEvent).detail }))
 
@@ -282,6 +294,12 @@ function show(k: string, arg?: string) {
   panelArg = arg
   machine.send({ t: 'panel', key: k })
 }
+/** Opens search, or returns to its box when it is already open. */
+function find() {
+  if (!ctx.pid || machine.state.intro) return
+  if (machine.state.panel !== 'search') return show('search')
+  const q = drawerBody.querySelector<HTMLInputElement>('input[type=search]'); q?.focus(); q?.select()
+}
 function hide() { machine.send({ t: 'panel', key: '' }) }
 function renderDrawer(k: string) {
   const my = ++panelTurn, [name, fn] = PANELS[k]
@@ -301,43 +319,51 @@ function closeDrawer() {
 
 function help() {
   modal('操作方式', h('div', { class: 'help' },
-    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心展开或收起功能，点精灵查看记忆，点主题名走近它。'),
-    h('p', {}, '键盘：方向键转动，+ / − 缩放，E 展开或收起树心，, / . 切换主题，H 回到总览，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
-    h('p', {}, '手势：食指指向移动光标，指向短捏选中，捏合拖动旋转，双手捏合拉开缩放，双掌拉开展开树心、合拢收起或回总览，手掌轻挥换主题，掌心向上托起打开记忆，握拳转动第四维，张开手掌停住返回。')))
+    h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心展开或收起功能，点精灵选中它、再点一次打开，点主题名走近它。'),
+    h('p', {}, '键盘：/ 或 ⌘K / Ctrl+K 打开 AI 搜索，方向键转动，+ / − 缩放，E 展开或收起树心，, / . 切换主题，H 回到总览，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
+    h('p', {}, '手势：食指指向移动光标，指住停一下或短捏选中，握拳再张开五指打开，张开再握拳或双手比 X 关闭，捏合拖动旋转，双手捏合拉开缩放，双掌拉开展开树心、合拢收起或回总览，手掌轻挥换主题，握拳转动第四维，张开手掌停住返回。')))
 }
 
 // ---------------------------------------------------------------- memories
 async function openMemory(id: number) {
+  const pid = ctx.pid
   try {
     const m = await get<Memory>(`/p/${ctx.pid}/chunk/${id}`), src = `/api/p/${ctx.pid}/media/${m.doc}`, at = m.offset ? `#t=${m.offset}` : ''
-    modal(m.title || '记忆',
-      h('p', { class: 'hint' }, [KIND[m.kind] ?? m.kind, clock(m.ts), m.people.join('、')].filter(Boolean).join(' · ')),
-      m.media && m.kind === 'image' ? h('img', { class: 'media', src: m.thumb ? `/api/p/${ctx.pid}/thumb/${m.id}` : src, alt: m.title }) : null,
-      m.media && m.kind === 'video' ? h('video', { class: 'media', src: src + at, controls: true, preload: 'metadata' }) : null,
-      m.media && m.kind === 'voice' ? h('audio', { class: 'media', src: src + at, controls: true, preload: 'metadata' }) : null,
-      h('p', { class: 'fulltext' }, m.text))
+    if (document.querySelector('dialog.holo') || pid !== ctx.pid) return            // asked for twice, or the persona changed meanwhile
+    holoCard({
+      code: `MEMORY ${String(m.id).padStart(6, '0')}`, title: m.title || '记忆', text: m.text,
+      facts: [['类型', KIND[m.kind] ?? m.kind], ['时间', clock(m.ts)], ['人物', m.people.join('、')]],
+      media: !m.media ? null
+        : m.kind === 'image' ? h('img', { class: 'media', src: m.thumb ? `/api/p/${ctx.pid}/thumb/${m.id}` : src, alt: m.title })
+        : m.kind === 'video' ? h('video', { class: 'media', src: src + at, controls: true, preload: 'metadata' })
+        : m.kind === 'voice' ? h('audio', { class: 'media', src: src + at, controls: true, preload: 'metadata' }) : null,
+      hint: hands.on ? '张开手再握拳，或双手比 X，关闭' : 'Esc 或点击卡片外面，关闭',
+    })
   } catch (e) { oops(e as Error) }
 }
 sky.onlabel = t => machine.send({ t: 'select', at: t })
 sky.onlit = on => machine.send({ t: 'lit', on })
 sky.onready = () => machine.send({ t: 'ready' })
 let tipId: number | null = null
+const chosen = (): Target => machine.state.pick === null ? null : { kind: 'memory', id: machine.state.pick }
 function tooltip(t: Target) {
   const id = t?.kind === 'memory' ? t.id : null
   if (id === null || !ctx.pid) { tipId = null; tip.hidden = true; return }
   const spot = sky.spot(t)
-  if (id === tipId && !tip.hidden) return
+  const locked = id === machine.state.pick, key = locked ? -1 - id : id     // the same memory reads differently once chosen
+  tip.classList.toggle('locked', locked)
+  if (key === tipId && !tip.hidden) return
   if (spot) {
     // Beside the memory, on the side its relatives are not.
     const x = sky.side(id) > 0 ? spot.x + 44 : spot.x - 264 - 44
     tip.style.transform = `translate(${Math.max(12, Math.min(x < 12 ? spot.x + 44 : x > innerWidth - 276 ? spot.x - 308 : x, innerWidth - 276))}px,${Math.max(12, Math.min(spot.y - 24, innerHeight - 120))}px)`
   }
-  if (id === tipId) return
-  tipId = id; tip.hidden = true
+  if (key === tipId) return
+  tipId = key; tip.hidden = true
   setTimeout(async () => {
-    if (tipId !== id) return
+    if (tipId !== key) return
     const m = await get<Memory>(`/p/${ctx.pid}/chunk/${id}`).catch(() => null)
-    if (m && tipId === id) { tip.replaceChildren(h('span', { class: 'meta' }, `${KIND[m.kind] ?? m.kind} · ${clock(m.ts)}`), h('span', {}, m.text.slice(0, 90))); tip.hidden = false }
+    if (m && tipId === key) { tip.replaceChildren(h('span', { class: 'meta' }, `${KIND[m.kind] ?? m.kind} · ${clock(m.ts)}`), h('span', {}, m.text.slice(0, 90)), locked ? h('b', {}, hands.on ? '已选中 · 握拳再张开五指，打开' : '已选中 · 再点一次，打开') : ''); tip.hidden = false }
   }, 90)
 }
 

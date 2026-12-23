@@ -34,7 +34,7 @@ export function act(fn: (b: HTMLButtonElement) => Promise<unknown>) {
 export function modal(title: string, ...body: Child[]): HTMLDialogElement {
   const d = h('dialog', { 'aria-label': title },
     h('header', {}, h('h2', {}, title), h('button', { class: 'ghost', type: 'button', onclick: () => d.close() }, '关闭')), body) as HTMLDialogElement
-  d.addEventListener('close', () => { d.remove(); dispatchEvent(new CustomEvent('jarvis:modal', { detail: false })) })
+  d.addEventListener('close', () => { d.remove(); dispatchEvent(new CustomEvent('jarvis:modal', { detail: !!document.querySelector('dialog[open]') })) })
   d.addEventListener('click', e => { if (e.target === d) d.close() })
   document.body.append(d)
   d.showModal()

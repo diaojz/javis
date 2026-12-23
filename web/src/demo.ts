@@ -59,7 +59,7 @@ function answer(d: Data, text: string, mode: string, signal?: AbortSignal) {
           await wait(18)
         }
         const ts = Date.now() / 1000
-        dialogs[mode].push({ id: ts, role: 'user', text, sources: [], ts }, { id: ts + 1, role: 'assistant', text: full, sources: hits.map(m => m.id), ts })
+        dialogs[mode]?.push({ id: ts, role: 'user', text, sources: [], ts }, { id: ts + 1, role: 'assistant', text: full, sources: hits.map(m => m.id), ts })
         c.enqueue(ev('done', { first_ms: first }))
         c.close()
       } catch (e) { c.error(e) }
@@ -94,6 +94,7 @@ export async function handle(method: string, path: string, body?: unknown, signa
     }
   }
   if (method === 'POST' && at === '/chat') { const b = body as { text: string; mode: string }; return answer(d, b.text, b.mode === 'twin' ? 'twin' : 'jarvis', signal) }
+  if (method === 'POST' && at === '/ask') return answer(d, (body as { text: string }).text, 'ask', signal)
   if (method === 'DELETE' && at === '/dialog') { dialogs[mode] = []; return json({ ok: true }) }
   return json({ detail: LOCKED }, 403)
 }
