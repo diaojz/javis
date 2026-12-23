@@ -137,12 +137,20 @@ function gestureGuide() {
 }
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对象' },
   (['jarvis', 'twin'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m; void history().catch(oops) } } })))
+const foldBtn = h('button', { type: 'button', class: 'ghost', 'aria-expanded': 'true', onclick: () => { fold(true); talkTab.focus() } }, '收起')
 const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventDefault(); if (answering) answering.abort(); else void ask(input.value) } },
-  h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空')), callHint, input,
+  h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空'), foldBtn), callHint, input,
   h('div', { class: 'row' }, callBtn, mic, voiceBtn, sfxBtn, handBtn, h('span', { class: 'grow' }), send))
 const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
 const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
 const talk = h('section', { class: 'talk' }, log, form)
+/** What stays at the right edge while the conversation is folded away. It also tells that the microphone is still open. */
+const talkTab = h('button', { type: 'button', class: 'talk-tab', 'aria-expanded': 'false', hidden: true, onclick: () => { fold(false); foldBtn.focus() } }, '对话')
+function fold(on: boolean) {
+  localStorage.setItem('talk', on ? '0' : '1')
+  talk.hidden = on; talkTab.hidden = !on; insets()
+  if (!on) { grow(); bottom() }                    // neither can be measured while hidden
+}
 const tuneBtn = h('button', { type: 'button', class: 'ghost', onclick: calibrate }, '校准捏合')
 const video = h('video', { muted: true, playsinline: true }), camState = h('span')
 const steps = h('ol', { class: 'coach', hidden: true })
@@ -151,7 +159,7 @@ const camBox = h('div', { class: 'cam', hidden: true }, steps, video, camState, 
   h('button', { type: 'button', class: 'ghost', onclick: () => machine.send({ t: 'overview' }) }, '回到总览'), tuneBtn))
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
-const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn), nav, talk, drawer, camBox, tip, dropHint]
+const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint]
 if (DEMO) {                                        // speech needs the local backend
   callBtn.hidden = mic.hidden = voiceBtn.hidden = true
   shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
@@ -209,7 +217,7 @@ async function boot() {
   machine.send({ t: 'reset' })
   document.documentElement.style.setProperty('--hue', String(p.hue))
   app.replaceChildren(...shell)
-  talk.hidden = false; insets()
+  fold(localStorage.getItem('talk') === '0')
   who.textContent = p.name
   llm.textContent = DEMO ? '数据只在本页，不会上传' : s.llm.fallback ? '云端 API 还没填密钥，暂用本机模型' : s.llm.ok ? `${s.llm.model} · ${s.llm.local ? '本机运行' : '云端'}` : `模型 ${s.llm.model || '未设置'} 不可用，去设置`
   speaker.whole = s.speech.gemini
@@ -455,19 +463,21 @@ async function listen() {
   speaker.stop(); mic.disabled = true
   try {
     rec = await record(v => { mic.style.setProperty('--level', String(v)); energy(v) })
-    stageVoice('listen')
+    stageVoice('listen'); callState()
     mic.disabled = false; mic.classList.add('live'); mic.textContent = '说完了'
     void rec.ended.then(() => { mic.disabled = true; mic.classList.remove('live'); mic.textContent = '转写中' })
     const t = await rec.text
     if (t) { if (answering) { input.value = t; grow() } else void ask(t) } else toast('没有听到人声')
   } catch (e) { oops(e as Error) }
-  rec = null; mic.disabled = false; mic.classList.remove('live'); mic.textContent = '说话'; stageVoice('idle'); energy(0)
+  rec = null; callState(); mic.disabled = false; mic.classList.remove('live'); mic.textContent = '说话'; stageVoice('idle'); energy(0)
 }
 
 // ---------------------------------------------------------------- phone call
 /** Said, but not answered yet: a pause in mid-sentence, or an answer that was cut off before its first word. */
 let unheard = '', turn: Promise<void> = Promise.resolve()
 function callState() {
+  talkTab.textContent = call.on ? '通话中' : rec ? '录音中' : answering ? '回答中' : '对话'
+  talkTab.classList.toggle('live', call.on || !!rec)
   callHint.hidden = !call.on
   if (call.on) callHint.textContent = call.busy ? '在听你说' : speaker.on ? '正在回答，可以直接插话' : answering || speaker.left ? '在想' : '通话中，直接说话'
 }

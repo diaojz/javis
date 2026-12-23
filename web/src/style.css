@@ -83,7 +83,7 @@ code { font: 12px ui-monospace, monospace; overflow-wrap: anywhere; user-select:
 @keyframes hit { from { opacity: .9; transform: scale(.5); } to { opacity: 0; transform: scale(2); } }
 .hand-over { outline: 2px solid var(--gold) !important; outline-offset: 3px; }
 /* A hand is less exact than a mouse: larger targets while it is in use. */
-.hands-on nav button { padding-top: 14px; padding-bottom: 14px; }
+.hands-on nav button, .hands-on .talk-tab { padding-top: 14px; padding-bottom: 14px; }
 .hands-on .drawer > header button, .hands-on dialog > header button, .hands-on .cam button { min-height: 44px; padding-left: 18px; padding-right: 18px; }
 /* Both sit in the middle of the scene: the hand and the mouse reach through them. */
 .cam, .coach { pointer-events: none; }
@@ -117,6 +117,12 @@ nav button[aria-pressed=true] { color: var(--accent); border-left-color: var(--g
 
 .talk { position: fixed; right: 30px; bottom: 34px; top: 172px; width: 384px; transform: perspective(1400px) rotateY(-4deg); transform-origin: right center; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; pointer-events: none; z-index: 2; }
 .talk > * { pointer-events: auto; }
+.talk { animation: in-right .22s ease-out; }
+@keyframes in-right { from { opacity: 0; transform: perspective(1400px) translateX(18px) rotateY(-12deg); } }
+/* The left menu, mirrored. */
+.talk-tab { position: fixed; right: 26px; top: 50%; transform: translateY(-50%); padding: 9px 16px 9px 14px; background: transparent; color: var(--dim); border: 0; border-right: 2px solid var(--line); border-radius: 0; z-index: 3; }
+.talk-tab:hover { background: transparent; color: var(--text); }
+.talk-tab.live { color: var(--accent); border-right-color: var(--gold); background: linear-gradient(270deg, hsl(var(--hue) 60% 50% / .24), transparent); }
 .log { overflow-y: auto; display: flex; flex-direction: column; gap: 14px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior: contain; }
 .turn { white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: 0 0 8px var(--bg), 0 0 2px var(--bg); }
 .turn.user { align-self: flex-end; max-width: 85%; padding: 7px 13px; border-radius: 12px; background: hsl(var(--hue) 30% 22% / .85); text-shadow: none; }
@@ -130,7 +136,8 @@ nav button[aria-pressed=true] { color: var(--accent); border-left-color: var(--g
 .composer textarea:focus-visible { outline: 0; }
 .composer { transition: background-size .25s; }
 .composer:focus-within { background-size: 100% 2px, 100% 2px, auto; }
-.composer .ghost { padding: 4px 11px; font-size: 13px; }
+.composer .row { gap: 5px; }
+.composer .ghost { padding: 4px 7px; font-size: 13px; }
 .clear { margin-left: auto; border-color: transparent !important; color: var(--dim) !important; }
 .modes { display: flex; min-width: 0; }
 .modes button { padding: 3px 10px; font-size: 13px; background: transparent; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
@@ -283,6 +290,7 @@ dialog.holo::before { content: ''; position: absolute; left: 0; right: 0; top: 0
   nav { flex-direction: row; left: 12px; right: 12px; top: 116px; transform: none; overflow-x: auto; background: hsl(var(--hue) 28% 5% / .72); border-radius: 8px; }
   nav button { padding: 6px 12px; border-left: 0; border-bottom: 2px solid transparent; }
   .talk { left: 14px; right: 14px; bottom: max(16px, env(safe-area-inset-bottom)); top: 46%; width: auto; transform: none; }
+  .talk-tab { right: 14px; top: auto; bottom: max(16px, env(safe-area-inset-bottom)); transform: none; background: hsl(var(--hue) 28% 5% / .72); }
   .drawer { left: 14px; right: 14px; bottom: 16px; top: 172px; width: auto; transform: none; background: hsl(var(--hue) 22% 8%); }
   #hud dl { display: none; }
   .demo-note { bottom: auto; top: 164px; left: 12px; transform: none; }
