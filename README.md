@@ -10,7 +10,7 @@
 
 ## 特性
 
-- **本地优先与隐私保护**：所有原始资料、向量索引、设置文件均存储在本地 `data/` 目录；HTTP 服务仅监听 `127.0.0.1`，拦截跨域请求。
+- **本地优先与隐私保护**：所有原始资料、向量索引、设置文件均存储在本地 `data/` 目录；使用云端模型时，作答所需的记忆片段会发给所配置的模型服务；HTTP 服务仅监听 `127.0.0.1`，拦截跨域请求。
 - **多人物与双模式对话**：支持创建多个独立人物（Persona），可切换「JARVIS 助手」与「本人分身」两种对话模式。
 - **多源资料导入**：
   - 文本 / Markdown / PDF / DOCX / XLSX / HTML / 聊天记录 / 压缩包
@@ -20,7 +20,7 @@
   - 内置虚构演示人物与模拟数据，零门槛体验
 - **本地混合检索**：`fastembed`（`bge-small-zh`）+ `usearch` 向量索引 + `jieba` 分词 + `bge-reranker-base` 重排。
 - **AI 搜索**：模型结合本地记忆与联网结果作答，逐条标注来源，可存回记忆。联网步骤只收到搜索词，不收到记忆原文；需要模型服务支持 Responses API 的 `web_search`。
-- **3D 记忆树与交互**：基于 Three.js 的发光神经树，每段记忆是垂丝末端的一个精灵；支持 MediaPipe 摄像头手势操作与本地/云端语音问答。
+- **3D 记忆树与交互**：基于 Three.js 的发光神经树，每段记忆是垂丝末端的一个精灵；支持 MediaPipe 摄像头手势操作（移动手瞄准，捏一下点击，捏住拖动，双手捏合缩放），按钮、面板和卡片都能用手操作；支持本地/云端语音问答。
 - **灵活的模型接入**：支持任意 OpenAI 兼容 API，或完全离线的本机 Ollama。
 - **加密备份**：一键导出/恢复 AES-GCM 加密的 `.jarvis` 人物备份包。
 
@@ -97,8 +97,9 @@ uv sync --python 3.12 --default-index https://pypi.org/simple
 ## 开发与测试
 
 ```bash
-.venv/bin/pytest            # 使用临时数据目录和假模型，不联网，不读取 data/
-cd web && npm run build     # 类型检查与打包
+.venv/bin/python -m pytest       # 使用临时数据目录和假模型，不联网，不读取 data/
+(cd web && npm test)             # 前端单元测试
+(cd web && npm run build)        # 类型检查与打包
 ```
 
 ## 目录结构
@@ -110,7 +111,7 @@ cd web && npm run build     # 类型检查与打包
 ├── pyproject.toml      # Python 依赖配置（uv）
 ├── server/             # FastAPI 后端、检索、解析、媒体与 CLI
 │   ├── app.py          # HTTP API 与安全中间件
-│   ├── brain.py        # LLM 调用与对话/画像生成
+│   ├── brain.py        # LLM 调用、对话/画像生成与 AI 搜索
 │   ├── store.py        # SQLite + usearch 向量存储与混合检索
 │   ├── ingest.py       # 异步导入队列与本机数据源接入
 │   ├── parsers.py      # 多格式文档与聊天记录解析
@@ -122,7 +123,7 @@ cd web && npm run build     # 类型检查与打包
 │   ├── demo.py         # 虚构演示人物
 │   └── mock.py         # 模拟场景数据
 ├── web/                # Vite + TypeScript + Three.js 前端
-├── docs/               # README 截图
+├── docs/               # README 截图与视觉、手势设计笔记
 └── tests/              # pytest 测试
 ```
 

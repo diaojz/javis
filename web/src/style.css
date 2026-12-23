@@ -70,15 +70,27 @@ code { font: 12px ui-monospace, monospace; overflow-wrap: anywhere; user-select:
 #labels button.part { padding: 3px 12px; border: 1px solid hsl(var(--hue) 60% 70% / .35); border-radius: 999px; background: hsl(var(--hue) 30% 6% / .55); font-size: 13px; backdrop-filter: blur(4px); }
 #labels button.part.near, #labels button.part:hover { border-color: var(--accent); background: hsl(var(--hue) 45% 16% / .75); }
 
-.hand-cursor { position: fixed; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; z-index: 5; pointer-events: none; --p: 0; transition: transform 45ms linear; }
-.hand-cursor::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); opacity: .8; }
-.hand-cursor.sensing::before { background: conic-gradient(var(--gold) calc(var(--p) * 360deg), transparent 0); mask: radial-gradient(circle, transparent 9px, #000 10px); -webkit-mask: radial-gradient(circle, transparent 9px, #000 10px); border-color: transparent; opacity: 1; }
-.hand-cursor.active::before { border-color: var(--gold); box-shadow: 0 0 12px var(--gold); opacity: 1; }
-.hand-cursor.active { transform-origin: center; }
-.hand-cursor.lost::before { border-style: dashed; opacity: .35; }
-.hand-cursor::after { content: attr(data-label); position: absolute; left: 30px; top: 2px; white-space: nowrap; font-size: 11px; color: var(--dim); text-shadow: 0 0 6px var(--bg); }
-.hand-cursor[data-label=""]::after { display: none; }
-.help p + p { margin-top: 10px; }
+/* A popover, so that it can lie above dialogs. --q: how closed the fingers are. */
+.hand-cursor { position: fixed; inset: 0 auto auto 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; padding: 0; border: 0; background: none; overflow: visible; z-index: 30; pointer-events: none; --q: 0; will-change: transform; }
+.hand-cursor::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); box-shadow: 0 0 0 1px hsl(var(--hue) 40% 4% / .6); opacity: .9; transform: scale(calc(1 - var(--q) * .5)); transition: transform 60ms linear, border-color .12s; }
+.hand-cursor i { position: absolute; left: 14px; top: 14px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.hand-cursor.on::before { border-color: var(--gold); }
+.hand-cursor.held::before { border-color: var(--gold); background: var(--gold); }
+.hand-cursor.lost { opacity: .4; }
+.hand-cursor.lost::before { border-style: dashed; }
+.hand-cursor::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--gold); opacity: 0; }
+.hand-cursor.hit::after { animation: hit .35s ease-out; }
+@keyframes hit { from { opacity: .9; transform: scale(.5); } to { opacity: 0; transform: scale(2); } }
+.hand-over { outline: 2px solid var(--gold) !important; outline-offset: 3px; }
+/* A hand is less exact than a mouse: larger targets while it is in use. */
+.hands-on nav button { padding-top: 14px; padding-bottom: 14px; }
+.hands-on .drawer > header button, .hands-on dialog > header button, .hands-on .cam button { min-height: 44px; padding-left: 18px; padding-right: 18px; }
+/* Both sit in the middle of the scene: the hand and the mouse reach through them. */
+.cam, .coach { pointer-events: none; }
+.cam button { pointer-events: auto; }
+.coach { margin: 0 0 10px; padding: 10px 14px 10px 32px; text-align: left; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); display: grid; gap: 4px; }
+.coach .done { color: var(--dim); text-decoration: line-through; }
+
 .guide { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 .guide li::marker { color: var(--accent); }
 
@@ -174,9 +186,10 @@ dialog::backdrop { background: hsl(var(--hue) 40% 3% / .6); }
 
 .tip { position: fixed; left: 0; top: 0; width: 264px; padding: 8px 12px; font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; pointer-events: none; z-index: 5; }
 .tip span { display: block; }
-.cam { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: 200px; z-index: 3; text-align: center; font-size: 13px; }
+.cam { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: 300px; z-index: 3; text-align: center; font-size: 13px; }
+.cam .row { justify-content: center; flex-wrap: wrap; }
 .cam button { margin-top: 6px; padding: 3px 12px; font-size: 12px; }
-.cam video { width: 100%; border-radius: 10px; transform: scaleX(-1); display: block; opacity: .8; margin-bottom: 4px; }
+.cam video { width: 200px; max-width: 100%; margin: 0 auto; border-radius: 10px; transform: scaleX(-1); display: block; opacity: .8; }
 .dropping { position: fixed; inset: 12px; display: grid; place-items: center; font-size: 22px; border: 2px dashed var(--accent); border-radius: 16px; background: hsl(var(--hue) 30% 6% / .8); pointer-events: none; z-index: 9; }
 #toasts { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; z-index: 20; pointer-events: none; }
 .toast { padding: 8px 16px; border-radius: 10px; background: hsl(var(--hue) 25% 15%); border: 1px solid var(--line); max-width: min(520px, 90vw); overflow-wrap: anywhere; }

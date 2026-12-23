@@ -58,16 +58,21 @@
 
 | 学到什么 | 用在哪 |
 |---|---|
-| 1€ 滤波：慢时压抖动，快时减延迟。先把 `beta` 设 0，调低 `mincutoff` 直到静止不抖，再加大 `beta` 直到快速移动不拖 ○ [原论文](https://direction.bordeaux.inria.fr/~roussel/publications/2012-CHI-one-euro-filter.pdf)、[作者说明](https://github.com/casiez/OneEuroFilterArduino) | 每个关键点用真实时间戳滤波。`beta` 与坐标单位有关，论文的 0.007 不能直接用于 0～1 坐标，要重新调 |
+| 1€ 滤波：慢时压抖动，快时减延迟。先把 `beta` 设 0，调低 `mincutoff` 直到静止不抖，再加大 `beta` 直到快速移动不拖 ○ [原论文](https://direction.bordeaux.inria.fr/~roussel/publications/2012-CHI-one-euro-filter.pdf)、[作者说明](https://github.com/casiez/OneEuroFilterArduino) | 光标位置用真实时间戳滤波。`beta` 与坐标单位有关，论文的 0.007 不能直接用于 0～1 坐标，要重新调 |
 | 捏合动作会把指针带偏，应在捏合完成前稳住指针 ○ [Meta 手势设计](https://developers.meta.com/vr/design/hands-ui-best-practices/) | 开始收拢时锁定当前目标，选中的是锁定目标，不是捏合瞬间的位置 |
-| 丢失追踪时捏合会被强制释放，被抓物体怎么办要事先设计 ○ [Meta 最佳实践](https://developers.meta.com/horizon/design/hands-best-practices/) | 200 ms 内冻结；超时按「松手但不带惯性」处理，**不触发选中** |
-| 在接近、聚焦、触发三个阶段都给反馈；手靠近识别边缘时淡出 ○ [Ultraleap 设计原则](https://docs.ultraleap.com/xr-guidelines/Getting%20started/design-principles.html) | 光标环显示识别进度，丢失时变虚线；不画虚拟的手，使用者在摄像头小窗里看自己的手 |
+| 丢失追踪时捏合会被强制释放，被抓物体怎么办要事先设计 ○ [Meta 最佳实践](https://developers.meta.com/horizon/design/hands-best-practices/) | 250 ms 内冻结；超时按「松手但不带惯性」处理，**不触发选中** |
+| 在接近、聚焦、触发三个阶段都给反馈；手靠近识别边缘时淡出 ○ [Ultraleap 设计原则](https://docs.ultraleap.com/xr-guidelines/Getting%20started/design-principles.html) | 光标环随手指收拢缩小，丢失时变虚线；不画虚拟的手，使用者在摄像头小窗里看自己的手 |
 
-捏合阈值没有找到公开推荐值。起始值（自定，按手掌长度归一）：进入 0.28，退出 0.40；用回放序列和真人测试再调。
+捏合阈值没有找到公开推荐值。起始值（自定，按手掌长度归一）：进入 0.30，退出 0.45；数值尚未经真人测试。
 
-新增手势（起始值自定，尚未经真人测试）：
+手势只有一套：手是一个只有一个按键的指针。移动手瞄准，捏一下点击，捏住移动拖动（空间里旋转，列表里滚动），双手捏住缩放。握拳、张掌、挥手都不触发任何操作，因为手形越多，自然动作越容易被误读。
 
-- 轻挥：0.38 秒内横移超过画面 20%，且手要先静止片刻，从侧面伸进画面不算。
-- 托起：掌心向上抬高 8.5%。捧合：双手靠近 15%。
+- 光标取食指与中指指根的中点，捏合时几乎不动；按下的位置取 140 ms 前的位置。
+- 捏合状态要持续 30 ms 才算数，一帧误读不会点击；追踪丢失 250 ms 内冻结。
+- 手能点整个页面。优先级：正下方的控件、14px 内的控件、38px 内的记忆、28px 内的控件。
+- 识别约每秒 30 次，光标按屏幕刷新率补间；滚动和旋转带惯性。
+- 删除按钮、文件选择、下拉框、滑块和外部链接只能用鼠标。
+- 使用者动鼠标或键盘后 0.7 秒内忽略手。
+- 首次打开手势时做三步练习，不要求记忆。
 - 摄像头画面的中间部分映射到整个屏幕，手不用伸到边缘。
 - 「校准捏合」按个人的手调整捏合阈值。

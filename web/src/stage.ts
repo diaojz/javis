@@ -167,7 +167,6 @@ export class Stage {
     if (this.tree.apart.to !== to) this.wave(ORIGIN, 0.8)
     this.pace.poke(); this.tree.apart.w = 5.6; this.tree.apart.to = to; this.vm.x = this.vm.y = 0; if (!to) { this.mYaw.to = Math.round(this.mYaw.x / (2 * Math.PI)) * 2 * Math.PI; this.mPitch.to = 0 }
   }
-  pull(v: number) { this.pace.poke(); this.tree.apart.w = 16; this.tree.apart.to = v }
   /** The topic next to the one we are at. */
   next(by: number) { const r = this.tree.ring, k = r.indexOf(this.topic); return r.length ? r[k < 0 ? (by > 0 ? 0 : r.length - 1) : (k + by + r.length) % r.length] : -1 }
   /** Light spreads from one memory. */

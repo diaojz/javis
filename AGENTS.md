@@ -21,17 +21,21 @@ JARVIS 是一个本地优先的个人记忆与数字分身智能体：Python（F
 ./jarvis start
 
 # 仅构建前端与类型检查
-cd web && npm run build
+(cd web && npm run build)
+
+# 前端单元测试
+(cd web && npm test)
 
 # 后端语法与测试检查
 .venv/bin/python -m py_compile server/*.py
-.venv/bin/pytest
+.venv/bin/python -m pytest
 ```
 
 ## 开发与安全规范
 
 - **隐私边界**：禁止向公开仓库提交真实密钥、私人中转站域名、个人数据或 `data/settings.json`。
 - **本地安全**：`server/app.py` 仅监听本机回环并校验 Host/Origin，不得放宽为对外监听或通配 CORS。
+- **联网搜索**：联网步骤只能收到 `brain.py` 中 `public_queries` 过滤后的搜索词，不得传入记忆原文；汇总作答步骤不得带工具，防止网页内容诱导外泄。
 - **前端样式**：修改 `web/src/` 后需运行 `cd web && npm run build` 校验 TypeScript 类型与打包。
 
 ## 任务进度（跨窗口续接）

@@ -45,13 +45,6 @@ test('only one source moves the scene; the mouse may take over from a hand, not 
   assert.deepEqual(step(mouse, { t: 'release', by: 'hand' }), [mouse, []])
 })
 
-test('a small pull springs back, a clear pull changes sides, lost hands need a clearer one', () => {
-  const pull = (s: State, v: number, end: 'release' | 'drop') => run(s, { t: 'grab', by: 'hand' }, { t: 'pull', by: 'hand', v }, { t: end, by: 'hand' })[0].open
-  const open = { ...home, open: true }
-  assert.deepEqual([pull(home, 0.2, 'release'), pull(home, 0.5, 'release'), pull(home, 0.5, 'drop'), pull(home, 0.9, 'drop')], [false, true, false, true])
-  assert.deepEqual([pull(open, 0.8, 'release'), pull(open, 0.5, 'release'), pull(open, 0.5, 'drop'), pull(open, 0.1, 'drop')], [true, false, true, false])
-})
-
 test('a dialog blocks the scene but never traps a drag', () => {
   const [s] = run(home, { t: 'grab', by: 'mouse' }, { t: 'modal', on: true })
   assert.deepEqual(step(s, { t: 'turn', by: 'mouse', dx: 1, dy: 1 })[1], [])
@@ -72,17 +65,13 @@ test('the next topic lights up and counts as moved; overview puts everything bac
   assert.deepEqual(step({ ...home, owner: 'mouse' }, { t: 'cycle', by: 1 })[1], [])
 })
 
-test('a memory is chosen first and opened second; a hand opens it only by the opening gesture', () => {
+test('the mouse chooses a memory first and opens it second; a hand and the keyboard open it at once', () => {
   const at = { kind: 'memory', id: 3 } as const
-  const [s, fx] = step(home, { t: 'select', at, by: 'hand' })
+  const [s, fx] = step(home, { t: 'select', at, by: 'mouse' })
   assert.deepEqual(names(fx), ['pick'])
-  assert.deepEqual(step(s, { t: 'select', at, by: 'hand' })[1], [])
   assert.deepEqual(names(step(s, { t: 'select', at, by: 'mouse' })[1]), ['memory'])
-  assert.deepEqual(step(s, { t: 'reveal' })[1], [{ do: 'memory', id: 3 }])
-  assert.deepEqual(step(home, { t: 'reveal' })[1], [])
-  assert.deepEqual(names(step(home, { t: 'select', at, by: 'key' })[1]), ['memory'])
-  const shown = run(s, { t: 'modal', on: true })[0]
-  assert.equal(step(shown, { t: 'back' })[0].pick, null)
+  for (const by of ['hand', 'key'] as const) assert.deepEqual(names(step(home, { t: 'select', at, by })[1]), ['memory'])
+  assert.equal(step(run(s, { t: 'modal', on: true })[0], { t: 'back' })[0].pick, null)
   assert.equal(step(s, { t: 'back' })[0].pick, null)
   assert.equal(step(s, { t: 'select', at: null })[0].pick, null)
 })

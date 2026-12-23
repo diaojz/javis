@@ -2,7 +2,6 @@ import type { HandLandmarker } from '@mediapipe/tasks-vision'
 import { Recognizer } from './gesture'
 import type { P, Reading } from './gesture'
 
-const LABEL: Record<string, string> = { point: '指向', pinch: '捏合', turn: '旋转', zoom: '缩放', pull: '展开 / 收起', fourth: '第四维', back: '返回', swipe: '换主题', gather: '回到总览', bloom: '张开，打开记忆', clench: '握拳，关闭', cross: '双手比 X，关闭' }
 interface Found { t: number; hands: P[][]; world?: P[][] }
 /** Milliseconds between looks: with a hand in view, and after a while without one. */
 const BUSY = 1000 / 30, QUIET = 125
@@ -25,10 +24,6 @@ export class Hands {
   }
 
   get on() { return !!this.cam }
-  set open(v: boolean) { this.recognizer.open = v }
-  set picked(v: boolean) { this.recognizer.picked = v }
-  set card(v: boolean) { this.recognizer.card = v }
-  get card() { return this.recognizer.card }
   cancel() { this.recognizer.cancel() }
 
   async start() {
@@ -60,7 +55,7 @@ export class Hands {
   private take(f: Found) {
     if (f.hands.length) this.seen = f.t
     const v = this.video, r = this.recognizer.read(f.t, f.hands, v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 4 / 3, f.world)
-    if (this.tuning) { this.tuning(this.recognizer.ratio); r.events = []; r.cursor = null }
+    if (this.tuning) { this.tuning(this.recognizer.ratio); r.events = [{ t: 'away' }]; r.cursor = null }
     this.onreading(r)
     this.say(r)
   }
@@ -107,17 +102,18 @@ export class Hands {
   stop() {
     this.cam?.getTracks().forEach(t => t.stop())
     this.cam = null; this.video.srcObject = null; this.speaking = ''
-    this.onreading({ mode: 'none', stage: 'none', progress: 0, hands: [], cursor: null, events: [{ t: 'away' }, { t: 'drop' }] })
+    this.onreading({ mode: 'none', lost: false, hands: 0, far: false, squeeze: 0, cursor: null, events: [{ t: 'drop' }, { t: 'away' }] })
   }
 
-  /** Three-state feedback: sensing (recognising), active (acting), lost (hand gone, holding still for a moment). */
+  /** Say what the hand can do right now, not what the program thinks. */
   private say(r: Reading) {
-    let s: string
-    if (!r.hands.length) s = this.card ? '张开手再握拳，或双手比 X，关闭卡片' : '把手放到镜头前；指住一个点选中它，握拳再张开打开它'
-    else if (r.stage === 'lost') s = '没看到手，保持一下…'
-    else if (r.mode === 'none') s = '看到了手'
-    else if (r.stage === 'sensing') s = `识别中：${LABEL[r.mode] ?? r.mode}`
-    else s = `已生效：${LABEL[r.mode] ?? r.mode}`
+    const s = r.lost ? '没看到手，保持一下…'
+      : !r.hands ? '把手举到镜头前'
+      : r.far ? '离镜头近一点'
+      : r.mode === 'pinch' ? '松开是点击，移动是拖动'
+      : r.mode === 'drag' ? '拖动中，松开手指结束'
+      : r.mode === 'zoom' ? '双手拉开放大，合拢缩小'
+      : '移动手来瞄准，捏一下点击'
     if (s !== this.speaking) { this.speaking = s; this.onstate(s) }
   }
 }
