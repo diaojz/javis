@@ -3,6 +3,8 @@ import type { Atlas } from './api'
 import { f, FLAT, GROUND, HEART } from './glsl'
 import { SHADE, SKY } from './light'
 import { clamp, hash } from './spring'
+import { aura } from './spirit'
+import type { Thin } from './spirit'
 import { bezier, cords, dome, FOOT, fork, melt, pads, rim, route, tone } from './wood'
 import type { Body, Cord, Pad, Twig } from './wood'
 
@@ -38,9 +40,11 @@ export function stand(a: Atlas) {
 
 /** Light on anything that grows here: the lamp in the trunk, the last of the evening from behind, the sky. */
 const LIGHT = /* glsl */`${SHADE}
-const vec3 MOON=vec3(1.0,0.97,0.92)*1.55;
+const vec3 MOON=vec3(0.36,0.58,1.0)*1.05;
 uniform vec3 uHue,uHue2,uCoral,uDeep,uLamp; uniform float uTime,uFocus,uQuery,uGlow,uGrow,uFade,uSpin,uOpen,uPulse;
-const vec3 EVE=normalize(vec3(-0.42,0.42,-0.80)), SKYC=vec3(0.34,0.46,0.66);
+const vec3 EVE=normalize(vec3(-0.42,0.42,-0.80)), SKYC=vec3(0.10,0.26,0.62), DAWN=vec3(0.30,0.50,1.0);
+/** The crown shines on everything under and inside it. */
+vec3 crown(vec3 p, vec3 N){ vec3 d=vec3(0.0,1.05,0.0)-p; float l=length(d); return mix(vec3(0.05,0.55,0.95),vec3(0.22,0.22,1.0),smoothstep(-0.4,-1.5,p.y))*(0.35+0.65*max(0.0,dot(N,d/l)))*1.5/(0.55+l*l); }
 float h1(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float n3(vec3 x){ vec3 i=floor(x), w=fract(x); w=w*w*(3.0-2.0*w); return mix(mix(mix(h1(i),h1(i+vec3(1,0,0)),w.x),mix(h1(i+vec3(0,1,0)),h1(i+vec3(1,1,0)),w.x),w.y),mix(mix(h1(i+vec3(0,0,1)),h1(i+vec3(1,0,1)),w.x),mix(h1(i+vec3(0,1,1)),h1(i+vec3(1,1,1)),w.x),w.y),w.z); }
 float dim(){ return mix(1.0,0.60,uFocus); }`
@@ -48,8 +52,8 @@ const SOLID: Partial<THREE.ShaderMaterialParameters> = { transparent: false, dep
 
 /** A thin leaf: lit from the front, glowing when lit from behind, a little waxy. */
 const LEAF = /* glsl */`
-vec3 leaf(vec3 col, vec3 N, vec3 V, float open, float sun, vec3 L, float d, float gloss){ float nl=dot(N,KEY), nv=dot(N,V), through=max(0.0,-nl); col*=0.62; vec3 T=col*col*vec3(4.2,3.6,1.0)+col*0.16;
-    vec3 c=col*(SKYC*(0.10+1.15*open*open*(0.6+0.4*N.y))+MOON*max(0.0,nl)*sun)+T*MOON*through*sun*0.80*(0.7+0.6*max(0.0,dot(-V,KEY)))+T*vec3(1.0,0.80,0.62)*0.22*open*max(0.0,-dot(N,EVE));
+vec3 leaf(vec3 col, vec3 N, vec3 V, float open, float sun, vec3 L, float d, float gloss){ float nl=dot(N,KEY), nv=dot(N,V), through=max(0.0,-nl); col*=0.62; vec3 T=col*col*2.6+col*0.20;
+    vec3 c=col*(SKYC*(0.10+1.15*open*open*(0.6+0.4*N.y))+MOON*max(0.0,nl)*sun)+T*MOON*through*sun*0.80*(0.7+0.6*max(0.0,dot(-V,KEY)))+T*DAWN*0.30*open*max(0.0,-dot(N,EVE));
     c+=MOON*pow(max(0.0,dot(N,normalize(KEY+V))),34.0)*0.11*sun*gloss*step(0.0,nl)+SKYC*pow(1.0-abs(nv),4.0)*0.10*open;
     vec3 l=L/d; float w=dot(N,l); return c+uLamp*uGlow*dim()*(col*max(0.0,w)+T*max(0.0,-w)*0.8+col*0.15)*1.1/(0.35+d*d); }`
 /** A ginkgo leaf: a fan with a notch. Points are leaf coordinates: x sideways -1..1, y from the foot 0 to the edge 1, z curl. */
@@ -80,7 +84,7 @@ export class Ginkgo {
     const m = of.material as THREE.ShaderMaterial, c = new THREE.Mesh(of.geometry, new THREE.ShaderMaterial({ uniforms: this.h.u, defines: { CAST: 1 }, side: THREE.DoubleSide, colorWrite: false, vertexShader: '#define cameraPosition uSeer\nuniform vec3 uSeer;\n' + m.vertexShader, fragmentShader: 'varying float vLive; void main(){ if(vLive<0.04) discard; gl_FragColor=vec4(1.0); }' }))
     c.frustumCulled = false; this.casts.add(c)
   }
-  readonly spare: { geo: THREE.InstancedBufferGeometry; all: number }[] = []
+  readonly spare: Thin[] = []
   private cs: Cord[]; private body: Body
   private twigs: Twig[] = []
   private owner: Int32Array
@@ -104,6 +108,7 @@ export class Ginkgo {
     for (let i = 0; i < n; i++) { const t = this.twigs[this.owner[i]]; if (t) s.limb.set([t.p[3].x, t.p[3].y, t.p[3].z], i * 3) }
     this.buildWood(); this.buildTwigs(); this.buildSpare(n); this.buildFalling()
     if (n) { this.buildLeaves(); this.buildStalks() }
+    this.spare.push(...aura(h, at, this.twigs, this.body))
     this.routes = new THREE.DataTexture(this.stops, STOPS, MAXHITS, THREE.RGBAFormat, THREE.FloatType); this.routes.needsUpdate = true
     h.u.uRoute.value = this.routes
     this.runners = this.buildRunners()
@@ -132,15 +137,16 @@ void main(){ if(vLive<0.04) discard; vec3 V=normalize(cameraPosition-vP), Ng=nor
   float up=smoothstep(${f(FOOT)},0.70,vI.x), low=smoothstep(-0.70,-1.50,vP.y), cave=smoothstep(0.12,0.62,high)*mix(1.0,0.22,seam), patch1=n3(vP*3.1+4.0), patch2=n3(vP*13.0);
   vec3 wood=dif*mix(vec3(0.40,0.31,0.23),vec3(0.62,0.54,0.45),patch1); wood=mix(wood,wood*vec3(0.42,0.38,0.36),low*0.45);
   // Moss sits where rain stays: on top of roots and limbs, and in the cracks near the water.
-  float moss=smoothstep(0.50,0.78,Ng.y*0.42+patch1*0.42+patch2*0.24+low*0.20-high*0.16); wood=mix(wood,mix(vec3(0.030,0.042,0.010),vec3(0.105,0.125,0.028),patch2*high*1.6),moss*0.85); N=normalize(mix(N,Ng+0.5*vec3(n3(vP*70.0)-0.5,0.3,n3(vP*70.0+9.0)-0.5),moss*0.6));
+  float moss=smoothstep(0.50,0.78,Ng.y*0.42+patch1*0.42+patch2*0.24+low*0.20-high*0.16); wood=mix(wood,mix(vec3(0.008,0.034,0.034),vec3(0.030,0.120,0.105),patch2*high*1.6),moss*0.85); N=normalize(mix(N,Ng+0.5*vec3(n3(vP*70.0)-0.5,0.3,n3(vP*70.0+9.0)-0.5),moss*0.6));
   vec3 L=vec3(0.0,${f(HEART)},0.0)-vP; float d=length(L), inside=max(0.0,dot(N,L/max(d,1e-3))), nl=max(0.0,dot(N,KEY)), sun=nl>0.0?moonlit(vP+Ng*0.02,0.035,0.012):0.0, eve=max(0.0,dot(N,EVE)*0.75+0.25), open=vSky*vSky;
-  vec3 c=wood*(SKYC*(0.10+0.62*open*(0.55+0.45*N.y))*cave+MOON*nl*sun*mix(1.0,cave,0.6)+vec3(1.0,0.78,0.62)*eve*0.22*cave*vSky);
+  vec3 c=wood*(SKYC*(0.10+0.62*open*(0.55+0.45*N.y))*cave+MOON*nl*sun*mix(1.0,cave,0.6)+DAWN*eve*0.22*cave*vSky);
   float wet=low*0.75+0.12, gl=mix(14.0,70.0,wet), nh=max(0.0,dot(N,normalize(KEY+V))); c+=MOON*pow(nh,gl)*nl*sun*mix(0.030,0.26,wet)*(1.0-moss)*cave; c+=SKYC*pow(1.0-max(0.0,dot(N,V)),4.0)*0.22*vSky*cave*(0.3+wet);
-  float lamp=uGlow*dim();
+  float lamp=uGlow*dim(); c+=wood*crown(vP,N)*cave*dim()*1.05;
   c+=wood*uLamp*lamp*cave*(inside*1.7/(0.16+d*d*6.0)+0.75*max(0.0,-N.y*0.6+0.4)/(0.6+d*d));   // what the lamp reaches directly, and what the water sends back
   // Light in the seams: strong by the heart, then thinner; and slow sap that rises.
   float sap=pow(0.5+0.5*sin(vI.x*30.0-uTime*0.9+vI.w*1.9),6.0);
-  c+=uLamp*seam*seam*lamp*high*(exp(-d*d*11.0)*0.60+exp(-d*2.4)*0.035+0.020*sap*(1.0-up*0.6)+uPulse*0.12*exp(-d));
+  float crack=smoothstep(0.55,0.98,seam)*smoothstep(0.40,0.66,n3(vP*vec3(5.0,1.7,5.0)+vec3(0.0,-uTime*0.03,3.0))+0.22*exp(-d*1.6)), run=smoothstep(1.6,0.2,abs(vP.y+0.15));
+  c+=(uLamp*crack*(0.20+0.80*high)*(exp(-d*d*5.0)*0.75+run*0.30+0.30*sap*(1.0-up*0.5)+uPulse*0.6*exp(-d))+vec3(0.30,0.85,1.0)*pow(crack,4.0)*high*exp(-d*d*4.0)*1.1)*lamp;
   float rim=pow(1.0-max(0.0,dot(N,V)),2.5); c+=mix(uHue,vec3(1.0),0.4)*vWave*(0.04+rim*0.35+0.30*high*high);
   float front=uQuery*1.02, wash=smoothstep(0.25,0.95,vHeat)*uFocus*smoothstep(vI.x-0.01,vI.x+0.05,front);
   c=c*mix(1.0,0.50,uFocus*(1.0-wash))+uCoral*wash*(0.02+0.42*high*high*high+0.08*rim);
@@ -164,29 +170,32 @@ void main(){ float w=mix(size.z,size.w,position.x), g=(w-0.2)*1.1, live=smoothst
       `${LIGHT} varying vec3 vP,vSide,vView; varying float vX,vW,vHeat,vZ,vWave,vSky,vLive;
 void main(){ vec3 N=normalize(vSide*vX+vView*sqrt(max(0.0,1.0-vX*vX))), L=vec3(0.0,${f(HEART)},0.0)-vP; float d=length(L), eve=max(0.0,dot(N,EVE)*0.75+0.25);
   vec3 wood=vec3(0.135,0.098,0.080)*mix(vec3(1.0),uHue+0.35,0.22);
-  vec3 c=wood*(SKYC*(0.08+0.5*vSky*vSky*(N.y*0.5+0.5))+vec3(1.0,0.78,0.66)*eve*0.2*vSky+MOON*max(0.0,dot(N,KEY))*moonlit(vP,0.03,0.03)+uLamp*uGlow*dim()*2.2*max(0.0,dot(N,L/d)*0.6+0.4)/(0.6+d*d));
+  vec3 c=wood*(SKYC*(0.08+0.5*vSky*vSky*(N.y*0.5+0.5))+DAWN*eve*0.2*vSky+MOON*max(0.0,dot(N,KEY))*moonlit(vP,0.03,0.03)+uLamp*uGlow*dim()*1.2*max(0.0,dot(N,L/d)*0.6+0.4)/(0.6+d*d)+crown(vP,N)*dim());
   c+=mix(uHue,vec3(1.0),0.4)*vWave*0.35; float wash=vHeat*uFocus*smoothstep(vW-0.01,vW+0.04,uQuery*1.02);
   c=c*mix(1.0,0.55,uFocus*(1.0-wash))+uCoral*wash*0.62; gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0))
   }
 
   /** The leaves nobody has written on: they make the clouds full. */
   private buildSpare(n: number) {
-    const ts = this.twigs, area = this.at.map(h => h.size ** 2), all = area.reduce((a, b) => a + b, 0), N = Math.round(clamp(all * 9500, 6000, 22000) * clamp(1500 / Math.max(1, n), 0.25, 1))
+    const ts = this.twigs, area = this.at.map(h => h.size ** 2), all = area.reduce((a, b) => a + b, 0), N = Math.round(clamp(all * 13000, 9000, 28000) * clamp(1500 / Math.max(1, n), 0.25, 1))
     const at = new Float32Array(N * 4), dir = new Float32Array(N * 4), tint = new Float32Array(N * 3), by: Twig[][] = this.at.map((_, k) => ts.filter(t => t.topic === k)), c = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 }
     this.h.u.uHue.value.getHSL(hsl)
+    const boughs = this.at.map((_, k) => this.cs.filter(o => o.topic === k).flatMap(o => o.p.filter(p => p.y > 0.62 && Math.hypot(p.x, p.z) > 0.42)))
     let k = 0, left = 0
     for (let i = 0; i < N; i++) {
       // Shuffled over the clouds, so that every share of them still covers the whole tree.
       let x = hash(i + 0.17) * all; for (k = 0; k < area.length - 1 && x > area[k]; k++) x -= area[k]
       const h = this.at[k], list = by[k], t = list[Math.floor(hash(i + 0.31) * list.length)]
       if (!t) { left++; continue }
-      const base = bezier(t.p, 0.25 + 0.75 * hash(i + 0.43)), a = hash(i + 0.57) * 6.2832, out = V(base.x - h.x, 0, base.z - h.z).multiplyScalar(0.9 / h.size), reach = (0.03 + 0.10 * hash(i + 0.71)) * (0.6 + h.size)
-      const d = V(Math.sin(a), (hash(i + 0.83) - 0.42) * 1.3, Math.cos(a)).addScaledVector(out, 0.9).normalize(), p = base.addScaledVector(d, reach)
-      at.set([p.x, p.y, p.z, 0.021 + 0.018 * hash(i + 0.91)], (i - left) * 4); dir.set([d.x, d.y, d.z, hash(i + 0.97)], (i - left) * 4)
+      // One in four sits on the limbs instead, so that the clouds grow together into one crown.
+      const limb = i % 4 === 0 ? boughs[k] : [], on = limb[Math.floor(hash(i + 0.37) * limb.length)]
+      const base = on ? on.clone() : bezier(t.p, 0.25 + 0.75 * hash(i + 0.43)), a = hash(i + 0.57) * 6.2832, out = V(base.x - h.x, 0, base.z - h.z).multiplyScalar(0.9 / h.size), reach = on ? 0.05 + 0.20 * hash(i + 0.71) ** 1.5 : (0.03 + 0.12 * hash(i + 0.71)) * (0.6 + h.size)
+      const d = V(Math.sin(a), (hash(i + 0.83) - (on ? 0.12 : 0.40)) * 1.5, Math.cos(a)).addScaledVector(out, on ? 0 : 0.9).normalize(), p = base.addScaledVector(d, reach)
+      at.set([p.x, p.y, p.z, 0.012 + 0.015 * hash(i + 0.91)], (i - left) * 4); dir.set([d.x, d.y, d.z, hash(i + 0.97)], (i - left) * 4)
       const under = clamp((p.y - h.y) / (0.3 * h.size) + 0.5)
-      c.setHSL(((tone(hsl.h * 360, this.at.length, k) + (hash(i + 0.13) - 0.5) * 14) / 360 + 1) % 1, 0.52 + 0.16 * hash(i + 0.23), 0.13 + 0.03 * under + 0.10 * hash(i + 0.29)); tint.set([c.r, c.g, c.b], (i - left) * 3)
+      c.setHSL(((tone(hsl.h * 360, this.at.length, k) + (hash(i + 0.13) - 0.5) * 14) / 360 + 1) % 1, 0.80 + 0.14 * hash(i + 0.23), 0.15 + 0.05 * under + 0.12 * hash(i + 0.29)); tint.set([c.r, c.g, c.b], (i - left) * 3)
     }
-    const g = fan(PLAIN, [0, 0.55, 1]), M = N - left
+    const g = fan(PLAIN, [0, 1]), M = N - left
     g.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4)); g.setAttribute('dir', new THREE.InstancedBufferAttribute(dir, 4)); g.setAttribute('tint', new THREE.InstancedBufferAttribute(tint, 3)); g.instanceCount = M
     this.cast(this.h.put(new THREE.Mesh(g, this.h.material(`${SKY}${POSE} attribute vec4 at,dir; attribute vec3 tint; varying vec3 vC,vN,vP; varying vec2 vL; varying float vZ,vWave,vTop,vSky,vLive;
 void main(){ vTop=dir.w; float s=dir.w, live=smoothstep(0.74+0.16*s,0.98+0.10*s,uGrow); vec3 o=bend(at.xyz), face=vec3(sin(s*39.0)*0.55+0.05*sin(uTime*(0.9+s)+s*50.0),0.9,cos(s*57.0)*0.55+0.06*sin(uTime*(0.7+s)+s*80.0));
@@ -197,8 +206,8 @@ void main(){ vTop=dir.w; float s=dir.w, live=smoothstep(0.74+0.16*s,0.98+0.10*s,
 }`,
       `${LIGHT}${LEAF} varying vec3 vC,vN,vP; varying vec2 vL; varying float vZ,vWave,vTop,vSky;
 void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP), L=vec3(0.0,${f(HEART)},0.0)-vP; if(dot(N,V)<0.0) N=-N;
-  vec3 col=vC*(0.72+0.40*vL.y)*mix(0.78,1.12,vTop); col=mix(col,vec3(0.16,0.085,0.022),step(0.93,vTop)*0.7);
-  vec3 c=leaf(col,N,V,vSky,moonlit(vP,0.05,0.035),L,length(L),0.7); c+=mix(uHue,vec3(1.0),0.3)*vWave*0.30; c*=mix(1.0,0.30,uFocus);
+  vec3 col=vC*(0.72+0.40*vL.y)*mix(0.78,1.12,vTop); float own=smoothstep(0.35,1.0,vTop)*(0.75+0.25*sin(uTime*0.6+vTop*90.0+vP.x*2.0));
+  vec3 c=leaf(col,N,V,vSky,moonlit(vP,0.05,0.035),L,length(L),0.7); c+=col*(0.10+0.62*own*own)*(0.45+0.55*vL.y)+mix(uHue,vec3(1.0),0.3)*vWave*0.30; c*=mix(1.0,0.22,uFocus);
   gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0))
     this.spare.push({ geo: g, all: M })
   }
@@ -227,14 +236,15 @@ void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP); if(dot(N,V)<0
   float n1=x*7.0, n2=x*14.0, w1=fwidth(n1), w2=fwidth(n2), v1=smoothstep(0.10+w1,0.02,abs(fract(n1)-0.5)), v2=smoothstep(0.13+w2,0.03,abs(fract(n2+0.5)-0.5))*smoothstep(0.35,0.6,r), fine=smoothstep(14.0,42.0,vPx);
   float vein=max(v1,v2*0.8)*fine*smoothstep(0.0,0.2,r), age=smoothstep(0.55,1.0,r+(n3(vec3(x*3.0,r*3.0,vSeed*90.0))-0.5)*0.7)*smoothstep(0.35,0.9,fract(vSeed*13.7));
   // Every leaf differs a little; some turn at the edge first.
-  vec3 col=vC*(0.80+0.35*fract(vSeed*7.3))*(0.74+0.34*r); col=mix(col,vec3(0.42,0.27,0.035)*(0.6+dot(vC,vec3(0.8))),age*0.55); col*=1.0+0.30*vein; col=mix(col,uCoral,vHot);
+  vec3 col=vC*(0.80+0.35*fract(vSeed*7.3))*(0.74+0.34*r); col=mix(col,col.brg*0.6+col*0.4,age*0.35); col*=1.0+0.30*vein; col=mix(col,uCoral,vHot);
   vec3 L=vec3(0.0,${f(HEART)},0.0)-vP, c=leaf(col,N,V,mix(vSky,1.0,vHot),mix(moonlit(vP,0.05,0.035),1.0,vHot),L,length(L),1.0);
-  c=mix(c,c*0.13+uDeep*0.35,uFocus*(1.0-vHot)*(1.0-vMe)); c*=mix(1.0,mix(0.56,0.95,uCrowd),vHot); c+=uCoral*vHot*(0.10+0.22*uCrowd)+mix(col,vec3(1.0),0.5)*(vMe*0.55+vWave*0.45);
+  c+=col*(0.34+0.10*sin(uTime*0.7+vSeed*50.0))*(0.35+0.65*r)+mix(col,vec3(0.8,0.95,1.0),0.55)*vein*0.42*(0.4+dot(vC,vec3(0.5)))+col*0.35*smoothstep(0.88,1.0,r);
+  c=mix(c,c*0.10+uDeep*0.35,uFocus*(1.0-vHot)*(1.0-vMe)); c*=mix(1.0,mix(0.56,0.95,uCrowd),vHot); c+=uCoral*vHot*(0.10+0.22*uCrowd)+mix(col,vec3(1.0),0.5)*(vMe*0.55+vWave*0.45);
   gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vA,0.0,1.15)),1.0); }`, SOLID)), 0))
     this.h.put(new THREE.Points(glow, this.h.material(`${state} varying vec3 vC; varying float vA;
 void main(){ float me=float(gl_VertexID==int(uPick))*uPickA, h=hot*uArrive*uFocus; vec3 p=star(p4,isle); vec4 m=modelViewMatrix*vec4(p,1.0); m.z+=0.05; gl_Position=projectionMatrix*m; float z=max(-m.z,0.1);
   gl_PointSize=clamp(uScale*uSize*(6.2+4.0*max(h*uCrowd,me)+3.0*wave(p))/z,2.0,220.0); vC=mix(tint,uCoral,h);
-  vA=(0.003*uMany*mix(1.0,0.10,uFocus*(1.0-h))+h*0.17*uCrowd+me*0.20+0.20*wave(p)*uMany)*haze(z)*uFade*smoothstep(0.92,1.1,uGrow); }`,
+  vA=(0.016*uMany*mix(1.0,0.10,uFocus*(1.0-h))+h*0.17*uCrowd+me*0.20+0.20*wave(p)*uMany)*haze(z)*uFade*smoothstep(0.92,1.1,uGrow); }`,
       'varying vec3 vC; varying float vA; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; gl_FragColor=vec4(vC*vA*(exp(-d*d*5.0)-0.0067),1.0); }')), 5)
   }
   private buildStalks() {

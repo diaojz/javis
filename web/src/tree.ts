@@ -4,6 +4,8 @@ import { Bonds } from './bonds'
 import type { Want } from './bonds'
 import { DEPTH, f, FLAT, GROUND, HEART, LEN, LIB, ROOM } from './glsl'
 import { Ginkgo, MAXHITS, rings, stand } from './ginkgo'
+import { thin, vale } from './spirit'
+import type { Thin } from './spirit'
 import { tone } from './wood'
 import { clamp, hash, smooth, Spring } from './spring'
 import { cloud } from './wood'
@@ -15,8 +17,8 @@ const TRAIL = 16, PARTS = 7, HOTS = 20
 /** Hits, and only hits, use this colour. */
 const CORAL = new THREE.Color(1.0, 0.42, 0.29)
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
-/** Light of the lamp in the trunk: warm, whoever the tree belongs to. */
-const LAMP = new THREE.Color(1.0, 0.80, 0.52)
+/** Light of the lamp in the trunk: the white blue of deep water, whoever the tree belongs to. */
+const LAMP = new THREE.Color(0.09, 0.58, 1.0)
 
 /** All memories of one person, where they are, and which of them are lit. In the shape of a tree the drawing is done by Ginkgo;
  *  around 守汐 it is done here. Either way a memory is found, touched and marked in the same manner. */
@@ -27,7 +29,7 @@ export class Tree {
     uWave: { value: new THREE.Vector4(0, 0, 0, 99) }, uWaveA: { value: 0 }, uView: { value: new THREE.Vector2(1, 1) },
     uPulse: { value: 0 }, uTime: { value: 0 }, uDist: { value: 7 }, uFade: { value: 1 }, uFocus: { value: 0 }, uCrowd: { value: 1 }, uArrive: { value: 1 }, uQuery: { value: 2 },
     uGrow: { value: 0 }, uApart: { value: 0 }, uOpen: { value: 0 }, uGlow: { value: 1 }, uPx: { value: 1 }, uScale: { value: 1 }, uSpin: { value: 0 }, uMany: { value: 1 }, uSize: { value: 1 }, uForm: { value: 0 },
-    uKey: { value: null as THREE.Texture | null }, uKeyM: { value: new THREE.Matrix4() }, uTop: { value: null as THREE.Texture | null }, uTopM: { value: new THREE.Matrix4() }, uSeer: { value: new THREE.Vector3() }, uBark: { value: null as THREE.Texture | null }, uSoil: { value: null as THREE.Texture | null }, uSoilN: { value: null as THREE.Texture | null }, uRelief: { value: null as THREE.Texture | null },
+    uKey: { value: null as THREE.Texture | null }, uKeyM: { value: new THREE.Matrix4() }, uTop: { value: null as THREE.Texture | null }, uTopM: { value: new THREE.Matrix4() }, uSeer: { value: new THREE.Vector3() }, uBark: { value: null as THREE.Texture | null }, uSoil: { value: null as THREE.Texture | null }, uSoilN: { value: null as THREE.Texture | null }, uRelief: { value: null as THREE.Texture | null }, uNoise: { value: null as THREE.Texture | null },
     uPath: { value: null as THREE.DataTexture | null }, uRoute: { value: null as THREE.DataTexture | null }, uHot: { value: new Float32Array(HOTS) }, uBloom: { value: new THREE.Vector4() }, uPick: { value: -1 }, uPickA: { value: 0 },
   }
   readonly bonds = new Bonds(this.u)
@@ -65,6 +67,7 @@ export class Tree {
   private lasting: THREE.Object3D[] = []
   private wood: THREE.Object3D[] = []
   private dust: THREE.Object3D
+  private valley: Thin[]
 
   constructor() {
     const g = new THREE.BufferGeometry()
@@ -79,7 +82,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
   vec2 q=p+vec2(0.0,0.62+0.03*sin(uTime*0.8)); float r=length(q), th=atan(q.x,q.y), open=0.30+0.80*sqrt(clamp(r/1.15,0.0,1.0)), edge=1.12+0.10*vW-0.30*exp(-th*th*90.0)+0.02*sin(th*11.0), e=fwidth(r)*1.5;
   float leaf=smoothstep(edge,edge-e,r)*smoothstep(open,open-e/max(r,0.2),abs(th)), n=th/open*6.0, vein=smoothstep(0.12+fwidth(n),0.02,abs(fract(n)-0.5))*smoothstep(0.1,0.4,r), rim=smoothstep(edge-0.09,edge,r)+smoothstep(open-0.10/max(r,0.2),open,abs(th));
   vec3 c=mix(uHue,uHue2,r*0.5); gl_FragColor=vec4((c*(leaf*(0.16+0.30*vein+0.45*rim)+exp(-d*3.5)*0.22)+mix(c,vec3(1.0),0.6)*leaf*exp(-r*r*5.0)*(0.5+vW))*vK*(0.75+0.7*vW),1.0); }`)), 7)
-    this.wood = [this.buildHeart(), this.buildHalo()]; this.dust = this.buildDust()
+    const valley = vale(this.host); this.valley = valley.spare; this.wood = [this.buildHeart(), this.buildHalo(), ...valley.parts]; this.dust = this.buildDust()
     this.lasting = [this.bonds.mesh, this.buds, ...this.wood, this.dust]
     this.group.add(this.bonds.mesh)
   }
@@ -118,7 +121,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     this.near = a.points.map(() => [])
     for (const [x, y] of a.edges) { this.near[x]?.push(y); this.near[y]?.push(x) }
     const suit = this.form === 'suit'
-    this.u.uForm.value = suit ? 1 : 0; for (const o of this.wood) o.visible = !suit; this.dust.visible = suit
+    this.u.uForm.value = suit ? 1 : 0; for (const o of this.wood) o.visible = !suit; this.dust.visible = true
     if (suit) { this.layout(); this.wire(); if (n) this.seat(hue); this.buildDeck() } else { this.u.uW.value.set(0, 0, 0); this.grow(hue) }
     this.buildPosts()
     this.setDensity(this.density)
@@ -135,7 +138,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     const when = a.points.map(p => p[6]).filter((t): t is number => t != null), first = Math.min(...when), span = Math.max(1, Math.max(...when) - first)
     a.points.forEach((p, i) => {
       const age = p[6] == null ? 0.5 : (p[6] - first) / span
-      c.setHSL(((tone(hue, K, clamp(p[5], 0, K - 1)) + (hash(i) - 0.5) * 10 + 720) % 360) / 360, 0.62 + 0.10 * age, 0.17 + 0.19 * age ** 1.6); tint.set([c.r, c.g, c.b], i * 3); arm[i] = Math.min(arms - 1, Number(p[7] ?? 0))
+      c.setHSL(((tone(hue, K, clamp(p[5], 0, K - 1)) + (hash(i) - 0.5) * 10 + 720) % 360) / 360, 0.86 + 0.08 * age, 0.30 + 0.26 * age ** 1.4); tint.set([c.r, c.g, c.b], i * 3); arm[i] = Math.min(arms - 1, Number(p[7] ?? 0))
     })
     this.ginkgo = new Ginkgo(this.host, a, at, share, { p4: this.p4, isle: this.isle, limb: this.limb, seeds: this.seeds, tint, hot: this.hot, arm })
     if (n) this.buildLinks(tint)
@@ -361,7 +364,7 @@ void main(){ vP=vec2(position.x*2.0,position.y); vec4 base=instanceMatrix*vec4(0
   /** How much of the decoration is drawn, 0..1. */
   /** What throws a shadow. */
   get casts() { return this.ginkgo?.casts }
-  setDensity(v: number) { this.density = v; for (const s of this.ginkgo?.spare ?? []) s.geo.instanceCount = Math.round(s.all * v) }
+  setDensity(v: number) { this.density = v; thin([...this.ginkgo?.spare ?? [], ...this.valley], v) }
   /** The memory being touched: it turns towards you and its neighbours step back. */
   hold(i: number) { if (i >= 0) this.u.uPick.value = i; this.picked.to = i >= 0 ? 1 : 0 }
   private picked = new Spring(0, 9)

@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { Atlas } from './api'
 import type { Target } from './machine'
 import type { Want } from './bonds'
+import { DRY } from './spirit'
 import { LEVELS, Pace } from './pace'
 import type { Quality } from './pace'
 import { clamp, smooth, Spring } from './spring'
@@ -91,6 +92,8 @@ export class Stage {
     this.pace = new Pace(this.gl.getContext() as WebGL2RenderingContext, localStorage.getItem('quality') === 'even' ? 'even' : 'max')
     this.pace.onlevel = () => { this.glow.to = LEVELS[this.pace.level].bloom; this.resize() }
     this.planet = new Planet(this.gl, this.tree.u)
+    this.cam.layers.enable(DRY)
+    this.tree.u.uNoise.value = this.planet.u.uNoise.value
     this.shadows = new Shadows(this.tree.u)
     const load = (file: string, colour: boolean) => { const t = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}scene/${file}`, () => this.pace.poke()); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (colour) t.colorSpace = THREE.SRGBColorSpace; return t }
     this.tree.u.uBark.value = load('bark.webp', true); this.tree.u.uRelief.value = load('bark-relief.jpg', false); this.tree.u.uSoil.value = load('soil.webp', true); this.tree.u.uSoilN.value = load('soil-relief.jpg', false)
@@ -426,7 +429,7 @@ export class Stage {
     if (i !== undefined) this.tree.at(i, this.ring.position)
     spot.value += ((i !== undefined ? 1 : 0) - spot.value) * Math.min(1, dt * 16)
     this.ring.visible = spot.value > 0.01
-    this.bloom.strength = this.glow.step(dt); this.bloom.enabled = this.bloom.strength > 0.01
+    this.bloom.strength = this.glow.step(dt) * (this.tree.form === 'tree' ? 1.35 : 1); this.bloom.threshold = this.tree.form === 'tree' ? 0.62 : 0.85; this.bloom.enabled = this.bloom.strength > 0.01
     this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
     this.planet.u.uRise.value = this.rise
     this.pace.begin()

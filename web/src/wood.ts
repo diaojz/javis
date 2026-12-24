@@ -19,7 +19,9 @@ const TAU = Math.PI * 2, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(
 const midX = curve([[-1.6, 0.20], [-1.0, 0.13], [-0.3, 0.01], [HEART, 0], [0.62, -0.10], [1.1, -0.04], [1.7, 0.16]])
 const midZ = curve([[-1.6, 0.05], [-1.0, 0.07], [-0.3, 0.01], [HEART, 0], [0.62, 0.02], [1.1, -0.06], [1.7, -0.12]])
 /** How far the cords stand from it: a wide foot, a waist, the hollow of the heart, a neck. */
-const girth = curve([[-1.6, 0.48], [-1.32, 0.29], [-0.85, 0.185], [-0.34, 0.175], [HEART, 0.265], [0.55, 0.165], [0.9, 0.11], [1.5, 0.05]])
+const girth = curve([[-1.6, 0.66], [-1.32, 0.43], [-0.85, 0.265], [-0.34, 0.215], [HEART, 0.285], [0.55, 0.215], [0.9, 0.17], [1.5, 0.06]])
+/** How far the cords wind around each other, in radians for every unit of height. */
+const TWIST = 1.55
 
 /** Where the clouds of leaves hang: low in front, higher behind, one on top, and never quite symmetrical. In the order they stand around the trunk. */
 export function pads(shares: number[]): Pad[] {
@@ -50,15 +52,15 @@ export function cords(at: Pad[], shares: number[], arms: number): Cord[] {
     const h = at[topic], az = azimuth(topic), id = j * 13.7 + 1, q = (i: number) => hash(id + i) - 0.5
     const reach = Math.hypot(h.x, h.z), apex = reach < 0.6, y0 = apex ? 1.12 : clamp(h.y - 0.36, 0.44, 0.98), slot = -Math.PI + (j + 0.5) / M * TAU
     // Which way round the trunk a cord goes to get from its place at the foot to its limb.
-    const turn = wrap(az - slot), fat = 0.052 * (15 / M) ** 0.6 * (1 + 0.45 * q(1)) + 0.014
+    const turn = wrap(az - slot), fat = 0.064 * (15 / M) ** 0.6 * (1 + 0.45 * q(1)) + 0.014
     const pts: Vector3[] = [], r: number[] = [], w: number[] = [], add = (v: Vector3, rad: number, way: number) => { pts.push(v); r.push(rad); w.push(way) }
     const ring = (y: number) => {
-      let a = slot + turn * smooth((y - 0.28) / Math.max(0.1, y0 - 0.2)) + 0.95 * (y - 0.28) + 0.10 * Math.sin(y * 5 + j)
+      let a = slot + turn * smooth((y - 0.28) / Math.max(0.1, y0 - 0.2)) + TWIST * (y - 0.28) + 0.10 * Math.sin(y * 5 + j)
       const open = Math.exp(-(((y - HEART) / 0.27) ** 2)); a -= 0.30 * open * Math.sin(3 * (a - Math.PI / 3))      // the cords gather into three pillars: three windows on the heart
       const g = girth(y) * (1 + 0.16 * q(2) + 0.12 * Math.sin(y * 3.1 + j * 2.4)); return V(midX(y) + Math.sin(a) * g, y, midZ(y) + Math.cos(a) * g)
     }
     // The root, from its tip inwards. Cords next to each other share a root; every kind of memory has at least one.
-    const arm = Math.floor(j / M * arms), base = slot + 0.95 * (-1.5 - 0.28), ra = aside(base + wrap(rootAngle(arm, arms) - base) * 0.55 + 0.5 * q(3)), far = 1.15 + 1.25 * hash(id + 4) ** 1.3 + (main ? 0.25 : 0)
+    const arm = Math.floor(j / M * arms), base = slot + TWIST * (-1.5 - 0.28), ra = aside(base + wrap(rootAngle(arm, arms) - base) * 0.55 + 0.5 * q(3)), far = 1.15 + 1.25 * hash(id + 4) ** 1.3 + (main ? 0.25 : 0)
     const lie = (l: number, a: number, y: number) => V(midX(-1.6) + Math.sin(a) * l, GROUND + y, midZ(-1.6) + Math.cos(a) * l)
     add(lie(far, ra + 0.24 * q(5), -0.075), 0.007, 0)
     add(lie(far * 0.76, ra + 0.20 * q(6), -0.040 + 0.02 * q(7)), fat * 0.34, 0.05)
@@ -237,6 +239,6 @@ export function bezier(p: Twig['p'], t: number) { const u = 1 - t; return V().ad
 
 /** Topics differ a little in colour, in degrees, never so much that the tree falls apart. */
 export const lean = (K: number, k: number) => K > 1 ? -26 + 60 * (((k * 5) % K) / (K - 1)) : 0
-/** The colour of a topic's leaves in degrees: what a real ginkgo wears between summer and autumn, greener for a cool person, more golden for a warm one.
+/** The colour of a topic's light in degrees: from sea green over blue to violet, a little to one side or the other for each person.
  *  It keeps away from coral (hue 11), which says "found" and nothing else. */
-export const tone = (hue: number, K: number, k: number) => 58 + 18 * (0.5 - 0.5 * Math.cos((hue - 45) / 180 * Math.PI)) - 12 + 38 * (lean(K, k) + 26) / 60
+export const tone = (hue: number, K: number, k: number) => 176 + 12 * Math.sin(hue / 180 * Math.PI) + 88 * (lean(K, k) + 26) / 60
