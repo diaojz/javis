@@ -368,7 +368,7 @@ def media_file(pid: str, doc: int):
 
 @app.get("/api/p/{pid}/docs")
 def docs(pid: str):
-    return [dict(r) for r in V(pid).db.execute("SELECT id,title,kind,source,added,chunks,chars FROM docs ORDER BY id DESC LIMIT 1000")]
+    return [dict(r) for r in V(pid).db.execute("SELECT id,title,kind,source,added,chunks,chars,coalesce(json_extract(meta,'$.tier'),'')='local' private FROM docs ORDER BY id DESC LIMIT 1000")]
 
 
 @app.delete("/api/p/{pid}/docs/{doc}")
@@ -380,7 +380,7 @@ def del_doc(pid: str, doc: int):
 
 # ---- ingest
 @app.post("/api/p/{pid}/files")
-def upload(pid: str, files: list[UploadFile] = File()):
+def upload(pid: str, files: list[UploadFile] = File(), private: bool = Form(False)):
     V(pid)
     out = []
     for f in files:
@@ -389,18 +389,19 @@ def upload(pid: str, files: list[UploadFile] = File()):
         dest = tmp / name
         with dest.open("wb") as o:
             shutil.copyfileobj(f.file, o)
-        out.append(ingest.public(ingest.queue_upload(pid, tmp, dest, name)))
+        out.append(ingest.public(ingest.queue_upload(pid, tmp, dest, name, private)))
     return out
 
 
 class PathIn(BaseModel):
     path: str
+    private: bool = False
 
 
 @app.post("/api/p/{pid}/path")
 def from_path(pid: str, b: PathIn):
     V(pid)
-    js = ingest.queue_path(pid, b.path)
+    js = ingest.queue_path(pid, b.path, b.private)
     if not js:
         raise ValueError("这个文件夹里没有支持的文件")
     return [ingest.public(j) for j in js]
@@ -410,12 +411,13 @@ class Note(BaseModel):
     text: str = Field(min_length=1, max_length=200000)
     title: str = Field("手记", max_length=120)
     ts: float | None = None
+    private: bool = False
 
 
 @app.post("/api/p/{pid}/note")
 def note(pid: str, b: Note):
     V(pid)
-    return ingest.add_note(pid, b.text.strip(), b.title, when=b.ts)
+    return ingest.add_note(pid, b.text.strip(), b.title, when=b.ts, meta={"tier": "local"} if b.private else None)
 
 
 @app.get("/api/p/{pid}/guide")

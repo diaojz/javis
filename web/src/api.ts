@@ -8,7 +8,7 @@ export interface Stats { chunks: number; chars: number; first: number | null; la
 export type Star = [number, number, number, number, number, number, number | null, number]
 export interface Atlas { total: number; kinds?: string[]; clusters: { label: string; count: number; center: number[] }[]; edges: [number, number][]; points: Star[] }
 export interface Job { id: string; name: string; state: 'queued' | 'running' | 'done' | 'failed' | 'skipped'; step: string; progress: number; chunks: number; error: string; warnings: string[]; created: number }
-export interface Doc { id: number; title: string; kind: string; source: string; added: number; chunks: number; chars: number }
+export interface Doc { id: number; title: string; kind: string; source: string; added: number; chunks: number; chars: number; private?: number }
 export interface Claim { text: string; evidence: number[] }
 export interface Portrait { summary: string; facts: Claim[]; traits: Claim[]; values: Claim[]; interests: Claim[]; relationships: Claim[]; habits: Claim[]; speaking_style: string; open_questions: string[]; updated: number; read: number; total: number }
 export interface Distill { state: 'running' | 'done' | 'failed'; step: string; progress: number; error: string }

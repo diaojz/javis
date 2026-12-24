@@ -66,12 +66,12 @@ def _store_chunks(v, j, doc, chunks, total=None):
     return n + v.add_chunks(doc, buf)
 
 
-def import_file(v: store.Vault, j: dict, path: Path, name: str, keep=True):
+def import_file(v: store.Vault, j: dict, path: Path, name: str, private=False):
     ext = path.suffix.lower()
     if ext not in parsers.SUPPORTED:
         parsers.parse(path)                         # raises a readable Unsupported
     if ext == ".zip":
-        return import_zip(v, j, path, name)
+        return import_zip(v, j, path, name, private)
     import hashlib
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -91,7 +91,7 @@ def import_file(v: store.Vault, j: dict, path: Path, name: str, keep=True):
     if is_media:
         stored = sha[:24] + ext
         shutil.copyfile(path, v.dir / "files" / stored)
-    doc = v.add_doc(sha=sha, title=name, kind=kind, source=ext[1:], file=stored)
+    doc = v.add_doc(sha=sha, title=name, kind=kind, source=ext[1:], file=stored, meta={"tier": "local"} if private else None)
     try:
         if parsed:
             for i in range(0, len(parsed.messages), 20000):
@@ -141,7 +141,7 @@ def _media(v, j, doc, path, kind, sha):
     return n
 
 
-def import_zip(v, j, path, name):
+def import_zip(v, j, path, name, private=False):
     tmp = Path(tempfile.mkdtemp(prefix="jarvis-zip-"))
     failed = done = 0
     try:
@@ -160,7 +160,7 @@ def import_zip(v, j, path, name):
                 with z.open(i) as src, dest.open("wb") as out:
                     shutil.copyfileobj(src, out)
                 try:
-                    import_file(v, j, dest, fname); done += j["state"] != "skipped"
+                    import_file(v, j, dest, fname, private); done += j["state"] != "skipped"
                 except Exception as e:
                     failed += 1
                     if len(j["warnings"]) < 30:
@@ -175,11 +175,11 @@ def import_zip(v, j, path, name):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def queue_upload(pid, tmpdir: Path, path: Path, name: str):
-    return job(pid, name, lambda v, j: import_file(v, j, path, name), _tmp=[tmpdir])
+def queue_upload(pid, tmpdir: Path, path: Path, name: str, private=False):
+    return job(pid, name, lambda v, j: import_file(v, j, path, name, private), _tmp=[tmpdir])
 
 
-def queue_path(pid, raw: str) -> list[dict]:
+def queue_path(pid, raw: str, private=False) -> list[dict]:
     p = Path(raw).expanduser().resolve()
     if not p.exists():
         raise FileNotFoundError(f"找不到 {p}")
@@ -188,7 +188,7 @@ def queue_path(pid, raw: str) -> list[dict]:
     files = [p] if p.is_file() else sorted(
         Path(d) / f for d, ds, fs in os.walk(p) if not ds.__setitem__(slice(None), [x for x in ds if x not in SKIP and not x.startswith(".")])
         for f in fs if Path(f).suffix.lower() in parsers.SUPPORTED and not f.startswith("."))
-    return [job(pid, f.name, lambda v, j, f=f: import_file(v, j, f, f.name)) for f in files]
+    return [job(pid, f.name, lambda v, j, f=f: import_file(v, j, f, f.name, private)) for f in files]
 
 
 def add_note(pid, text, title="手记", kind="note", when=None, meta=None) -> dict:

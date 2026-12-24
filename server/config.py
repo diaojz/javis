@@ -83,6 +83,16 @@ def llm(s: dict | None = None, voice=False) -> dict:
     return {"provider": "ollama", "url": s["local_url"], "model": s["local_model"], "key": "", "fallback": s["provider"] == "openai"}
 
 
+def is_cloud(voice=False) -> bool:
+    return not is_local(llm(voice=voice)["url"])
+
+
+def private_llm() -> dict:
+    """The only model that may read what must stay here. There is no way from it to a remote one."""
+    s = load()
+    return {"provider": "ollama", "url": s["local_url"], "model": s["local_model"], "key": "", "fallback": False}
+
+
 def relay_speech(s: dict) -> bool:
     return s["speech"] == "relay" and bool(s["speech_url"] and s["speech_key"])
 

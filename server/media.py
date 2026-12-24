@@ -1,5 +1,6 @@
 """Speech, picture and video understanding. Only live speech may use the relay; imported files stay on this machine."""
 import base64, io, json, re, subprocess, sys, threading
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import httpx
@@ -208,9 +209,25 @@ def _relay(s, path, **kw):
     return r
 
 
+_here: deque[list[str]] = deque(maxlen=12)               # recent answers that must not be sent to a voice service
+
+
+def keep_here() -> list[str]:
+    _here.append(x := [""])
+    return x
+
+
+def _stays(text: str) -> bool:
+    bare = lambda t: re.sub(r"\W", "", re.sub(r"\[W?\d+\]", "", t))
+    t = bare(text)
+    return bool(t) and any(t in bare(x[0]) for x in list(_here))
+
+
 def say(text: str, gone: threading.Event | None = None, emit=None) -> tuple[bytes, str]:
     """The whole sentence, or, with `emit(rate, pcm)` and a voice of this machine, pieces of it as they are made and then b""."""
     s = config.load()
+    if _stays(text):
+        s = s | {"speech": "local"}
     if config.relay_speech(s):
         r = _relay(s, "/tts", json={"text": text, "voice_id": s["speech_voice"], "language": "zh"})
         return r.content, "audio/mpeg"

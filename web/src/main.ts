@@ -10,7 +10,7 @@ import { Hands } from './hands'
 import { HandPointer } from './pointer'
 import type { Did } from './pointer'
 import { Hud } from './hud'
-import { PANELS, restoreDialog } from './panels'
+import { PANELS, restoreDialog, tier } from './panels'
 import { Stage } from './stage'
 import { NAME } from './planet'
 import { Mask } from './mask'
@@ -477,7 +477,7 @@ async function ask(raw: string, live = false) {
     for await (const [ev, d] of chat(pid, text, mode, my.signal, live)) {
       if (ev === 'recall') {
         ids = d.hits.map((x: Memory) => x.id)
-        status.textContent = ids.length ? `想起 ${ids.length} 段记忆，用时 ${Math.round(d.ms)} 毫秒` : '没有找到相关记忆'
+        status.textContent = ids.length ? `想起 ${ids.length} 段记忆，用时 ${Math.round(d.ms)} 毫秒${d.private ? '，由本机模型回答' : ''}` : '没有找到相关记忆'
         sky.highlight(ids, true); hud.set({ 检索: `${ids.length} 段 / ${Math.round(d.ms)} ms` }); if (ids.length) stageVoice(loud ? 'speak' : 'think')
       } else if (ev === 'token') {
         full += d
@@ -555,10 +555,12 @@ call.onend = () => {
 async function upload(files: File[]) {
   const pid = ctx.pid
   if (!pid || !files.length) return
-  toast(`正在上传 ${files.length} 个文件`)
+  const own = tier.own
+  toast(`正在上传 ${files.length} 个文件${own ? '，只留本机' : ''}`)
   for (const f of files) {
     const d = new FormData()
     d.append('files', f)
+    if (own) d.append('private', 'true')
     try { await raw('POST', `/p/${pid}/files`, d) } catch (e) { toast(`${f.name}：${(e as Error).message}`, true) }
     if (pid === ctx.pid) await poll()
   }

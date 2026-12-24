@@ -1,6 +1,7 @@
 """Let any AI on this computer bring in real data: a written guide to hand over, and one import interface that needs no new code."""
 import json, tempfile
 from pathlib import Path
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from . import config, ingest, parsers
 
@@ -19,6 +20,7 @@ class Records(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: str = Field(min_length=1, max_length=80)
     records: list[Record] = Field(min_length=1, max_length=5000)
+    tier: Literal["cloud", "local"] = "cloud"            # local: only a model on this machine may read them
     dry_run: bool = True                                 # writing has to be asked for
 
 
@@ -79,7 +81,7 @@ def take(v, pid: str, b: Records) -> dict:
         tmp = Path(tempfile.mkdtemp(prefix="jarvis-ai-"))
         f = tmp / "records.jsonl"
         f.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in keep), "utf-8")
-        res["job"] = ingest.public(ingest.queue_upload(pid, tmp, f, b.source.strip()))
+        res["job"] = ingest.public(ingest.queue_upload(pid, tmp, f, b.source.strip(), b.tier == "local"))
     return res
 
 
@@ -131,6 +133,7 @@ records.json：
 - 聊天：必须写 conversation；对方说的写 sender，我说的写 is_self: true。同一段聊天按先后顺序排。
 - 收藏、点赞不是我写的：content 开头写明「我收藏了……」「我点赞了……」和原作者。
 - created_at 是这台电脑的当地时间，也可以用带时区的 ISO 格式或 Unix 时间戳。
+- 家人、健康、工作等不该发给云端模型的内容：单独成批，最外层加 "tier": "local"，以后只由本机模型读取。拿不准就先问我。
 - 只能用上面这几个字段，写错会返回 422。
 - 返回里 to_import 是会写入的条数，skipped 是自动跳过的重复；possible_repeats 是没有时间、无法判断是否重复的聊天，不为 0 时请回头检查翻页重叠。
 

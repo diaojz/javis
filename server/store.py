@@ -43,6 +43,8 @@ class Vault:
         self._tl, self.lock = threading.local(), threading.RLock()
         self._conns = []
         self.db.executescript(SCHEMA)
+        if "private" not in {r[1] for r in self.db.execute("PRAGMA table_info(dialog)")}:      # vaults made before the tiers
+            self.db.execute("ALTER TABLE dialog ADD COLUMN private INT DEFAULT 0")
         self.index = Index(ndim=embed.DIM, metric="cos", dtype="f16")
         f = self.dir / "vectors.usearch"
         if f.exists():
@@ -175,12 +177,16 @@ class Vault:
         return True
 
     # ---- read
+    def private_docs(self) -> set[int]:
+        """Documents that only a model on this machine may read."""
+        return {r[0] for r in self.db.execute("SELECT id FROM docs WHERE json_extract(meta,'$.tier')='local'")}
+
     def get(self, ids: list[int]) -> dict[int, dict]:
         if not ids:
             return {}
         q = ",".join("?" * len(ids))
         return {r["id"]: public(r) for r in self.db.execute(
-            f"SELECT c.id,c.kind,c.ts,c.people,c.text,c.offset,c.thumb,c.doc_id,d.title,d.source,d.file "
+            f"SELECT c.id,c.kind,c.ts,c.people,c.text,c.offset,c.thumb,c.doc_id,d.title,d.source,d.file,d.meta "
             f"FROM chunks c JOIN docs d ON d.id=c.doc_id WHERE c.id IN ({q})", ids)}
 
     def people(self, limit=200) -> list[dict]:
@@ -284,6 +290,7 @@ class Vault:
 def public(r) -> dict:
     return {"id": r["id"], "doc": r["doc_id"], "kind": r["kind"], "ts": r["ts"], "text": r["text"], "offset": r["offset"],
             "people": [p for p in (r["people"] or "").split("\t") if p], "title": r["title"], "source": r["source"],
+            "private": json.loads(r["meta"] or "{}").get("tier") == "local",
             "thumb": bool(r["thumb"]), "media": bool(r["file"]) and r["kind"] in ("voice", "video", "image")}
 
 

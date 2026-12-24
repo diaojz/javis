@@ -18,6 +18,8 @@ export interface Ctx {
   reboot(): Promise<void>; say(text: string): void
 }
 /** A panel fills the drawer. `alive()` turns false once the drawer shows something else. */
+/** What is imported next may only be read by the model on this computer. */
+export const tier = { own: false }
 export type Panel = (c: Ctx, box: HTMLElement, alive: () => boolean, arg?: string) => void | Promise<void>
 
 export function memoryCard(c: Ctx, m: Memory, q = '') {
@@ -72,6 +74,7 @@ function handoff(c: Ctx) {
 
 const feed: Panel = async (c, box, alive) => {
   const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => { const fs = [...pick.files!]; pick.value = ''; await c.upload(fs) } })
+  const own = h('input', { type: 'checkbox', checked: tier.own, onchange: () => { tier.own = own.checked } })
   const path = h('input', { placeholder: '~/Documents/日记', 'aria-label': '文件夹路径' })
   const title = h('input', { placeholder: '标题（可不填）', maxlength: 120, 'aria-label': '标题' })
   const note = h('textarea', { rows: 4, placeholder: '写下一段想让 JARVIS 记住的事', 'aria-label': '手记内容' })
@@ -79,11 +82,12 @@ const feed: Panel = async (c, box, alive) => {
   box.append(
     pick,
     h('button', { class: 'drop', type: 'button', onclick: () => pick.click() }, h('b', {}, '选择文件，或直接拖进窗口'), h('span', {}, '聊天记录、文档、照片、录音、视频、压缩包')),
+    h('label', { class: 'check' }, own, '只留本机：家人、工作等内容只由这台电脑上的模型读取，对拖进来的文件、下面的文件夹和手记都生效'),
     jobs,
     h('h3', {}, '导入文件夹'),
     h('form', { class: 'row', onsubmit: (e: Event) => e.preventDefault() }, path, h('button', { onclick: act(async () => {
       if (!path.value.trim()) return
-      const js = await post<Job[]>(`/p/${c.pid}/path`, { path: path.value.trim() })
+      const js = await post<Job[]>(`/p/${c.pid}/path`, { path: path.value.trim(), private: tier.own })
       path.value = ''; toast(`${js.length} 个文件已排队`); await c.poll()
     }) }, '导入')),
     h('p', { class: 'hint' }, '也可以把文件放进收件箱，会自动导入：', h('code', {}, c.stats.inbox)),
@@ -91,7 +95,7 @@ const feed: Panel = async (c, box, alive) => {
     h('h3', {}, '写手记'), title, note,
     h('div', { class: 'row end' }, micButton(note), h('button', { type: 'button', onclick: act(async () => {
       if (!note.value.trim()) return
-      const r = await post<{ duplicate?: boolean }>(`/p/${c.pid}/note`, { text: note.value, title: title.value.trim() || '手记' })
+      const r = await post<{ duplicate?: boolean }>(`/p/${c.pid}/note`, { text: note.value, title: title.value.trim() || '手记', private: tier.own })
       toast(r.duplicate ? '这段内容已经记过了' : '已记住'); note.value = title.value = ''
       await c.refresh(); if (alive()) await list()
     }) }, '记住')),
@@ -121,7 +125,7 @@ const feed: Panel = async (c, box, alive) => {
   async function list() {
     const ds = await get<Doc[]>(`/p/${c.pid}/docs`)
     docs.replaceChildren(...(ds.length ? ds.map(d => h('div', { class: 'doc' },
-      h('span', { class: 'name' }, d.title), h('span', { class: 'step' }, `${KIND[d.kind] ?? d.kind} · ${num(d.chunks)} 段 · ${day(d.added)}`),
+      h('span', { class: 'name' }, d.title), h('span', { class: 'step' }, `${KIND[d.kind] ?? d.kind} · ${num(d.chunks)} 段 · ${day(d.added)}${d.private ? ' · 只留本机' : ''}`),
       h('button', { class: 'ghost', type: 'button', 'aria-label': `删除 ${d.title}`, onclick: () => {
         const m = modal('删除这份资料？', h('p', {}, `「${d.title}」和它的 ${num(d.chunks)} 段记忆会从 JARVIS 里删除，不能恢复。你电脑上的原文件不受影响。`),
           h('div', { class: 'row end' }, h('button', { class: 'danger', onclick: act(async () => {
