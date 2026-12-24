@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { plate, refine } from './face'
 import type { Face, Look } from './face'
 import { f, GROUND, HEART } from './glsl'
 import { ELBOW, head, body, HIP, leaves, skin, TAIL } from './shape'
@@ -199,6 +200,20 @@ void main(){ float d=length(vP), a=atan(vP.y,vP.x); if(d>1.0) discard;
   assemble(yaw: number) { this.built.jump(0); this.built.to = 1; this.open.jump(0); this.power.jump(0); this.facing.jump(yaw); this.begun = this.lit = this.raised = false }
   setVoice(v: Voice) { this.voice = v }
   setLevel(v: number) { this.level = clamp(v) }
+  /** Cast metal: one even gold; the features are cut into it, not painted on. */
+  private gilded(map: THREE.Texture, blinds: string) {
+    const m = new THREE.MeshPhysicalMaterial({ color: 0xe9a94a, metalness: 1, roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.3, envMap: this.env, envMapIntensity: 0.85, map, bumpMap: map, bumpScale: 2.5, side: THREE.DoubleSide, alphaToCoverage: true })
+    m.onBeforeCompile = s => {
+      s.uniforms.uOpen = this.u.uOpen
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vY;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vY=position.y;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nuniform float uOpen; varying float vY;${blinds}`)
+        .replace('#include <map_fragment>', `vec4 cut=texture2D(map,vMapUv); float a=blinds(vY,cut.g), skin=smoothstep(0.08,0.52,cut.r); if(a<0.12) discard;
+  diffuseColor.a=a; diffuseColor.rgb*=mix(vec3(0.13,0.075,0.05),vec3(1.0),skin);`)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n  normal=normalize(mix(normal,normalize(normalize(vViewPosition)+vec3(-0.2,0.3,0.0)),cut.b*0.8));')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor=mix(0.62,roughnessFactor,skin);')
+    }
+    return m
+  }
   setFace(f: Face | null, look: Look) {
     if (this.face) {
       const m = this.face.material as THREE.Material & { map?: THREE.Texture | null; uniforms?: { uMap: { value: THREE.Texture } } }
@@ -206,26 +221,39 @@ void main(){ float d=length(vP), a=atan(vP.y,vP.x); if(d>1.0) discard;
     }
     this.core.visible = !f
     if (!f) return
-    const g = new THREE.BufferGeometry(), map = new THREE.TextureLoader().load(f.img), shade = new Float32Array(f.edge.length * 3)
-    f.edge.forEach((e, i) => shade.fill(0.25 + 0.75 * e, i * 3, i * 3 + 3))
-    g.setAttribute('position', new THREE.Float32BufferAttribute(f.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(f.uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(shade, 3)); g.setIndex(f.tri)
+    const half = refine(f.pos, f.uv, f.tri), fine = refine(half.pos, half.uv, half.tri), g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(fine.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(fine.uv, 2)); g.setIndex(fine.tri)
     g.computeVertexNormals()
     // Whichever way round the net is listed, the nose must point outwards.
-    if (g.attributes.normal.getZ(1) < 0) { g.setIndex(f.tri.map((_, i, t) => t[i - i % 3 + 2 - i % 3])); g.computeVertexNormals() }
+    if (g.attributes.normal.getZ(1) < 0) { g.setIndex(fine.tri.map((_, i, t) => t[i - i % 3 + 2 - i % 3])); g.computeVertexNormals() }
     let front = 0
-    for (let i = 2; i < f.pos.length; i += 3) front = Math.max(front, f.pos[i])
-    map.colorSpace = look === 'gold' ? THREE.SRGBColorSpace : THREE.NoColorSpace; map.anisotropy = 4
-    const m = look === 'gold'
-      ? new THREE.MeshPhysicalMaterial({ color: 0xffb850, map, metalness: 0.92, roughness: 0.36, clearcoat: 0.4, clearcoatRoughness: 0.2, envMap: this.env, envMapIntensity: 1.5, vertexColors: true, side: THREE.DoubleSide })
-      : new THREE.ShaderMaterial({ uniforms: { ...this.u, uMap: { value: map } }, vertexColors: true, side: THREE.DoubleSide,
-        vertexShader: 'varying vec2 vUv; varying vec3 vN,vE; varying float vEdge,vY; void main(){ vUv=uv; vEdge=color.r; vec4 m=modelViewMatrix*vec4(position,1.0); vN=normalMatrix*normal; vE=-m.xyz; vY=position.y; gl_Position=projectionMatrix*m; }',
-        fragmentShader: `uniform sampler2D uMap; uniform vec3 uHue; uniform float uTime,uLevel,uOpen; varying vec2 vUv; varying vec3 vN,vE; varying float vEdge,vY;
-void main(){ float l=texture2D(uMap,vUv).r, rim=pow(1.0-abs(dot(normalize(vN),normalize(vE))),2.2), body=smoothstep(0.25,0.95,vEdge);
-  float line=0.86+0.14*sin(vY*190.0), scan=exp(-pow((fract(vY*0.5-uTime*0.09)-0.5)*22.0,2.0));
-  vec3 lit=mix(uHue,vec3(1.0),0.25+0.45*l), c=lit*(0.04+0.82*l*l*(1.0+0.35*uLevel))*line+uHue*(rim*0.5+scan*0.22);
-  gl_FragColor=vec4(c*body*smoothstep(0.1,0.8,uOpen),1.0); }` })
+    for (let i = 2; i < fine.pos.length; i += 3) front = Math.max(front, fine.pos[i])
+    // Nothing to see until the picture is ready, a moment later.
+    const c = document.createElement('canvas'); c.width = c.height = 1
+    const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.NoColorSpace; map.anisotropy = 4
+    // Towards its outline the face comes apart into the same thin blinds as the shell around it.
+    const blinds = `
+float blinds(float y,float deep){ float s=smoothstep(0.02,0.85,deep)*smoothstep(0.1,0.8,uOpen), q=abs(fract(y/${THIN.toFixed(3)})-0.5), e=fwidth(y/${THIN.toFixed(3)}); return s>0.985?1.0:mix(smoothstep(s*0.5+e*0.5,s*0.5-e*0.5,q),s,smoothstep(0.35,0.7,e)); }`
+    const m = look === 'gold' ? this.gilded(map, blinds) : new THREE.ShaderMaterial({ uniforms: { ...this.u, uMap: { value: map } }, side: THREE.DoubleSide, alphaToCoverage: true,
+      vertexShader: 'varying vec2 vUv; varying vec3 vN,vE; varying float vY; void main(){ vUv=uv; vec4 m=modelViewMatrix*vec4(position,1.0); vN=normalMatrix*normal; vE=-m.xyz; vY=position.y; gl_Position=projectionMatrix*m; }',
+      fragmentShader: `uniform sampler2D uMap; uniform vec3 uHue; uniform float uTime,uLevel,uOpen; varying vec2 vUv; varying vec3 vN,vE; varying float vY;${blinds}
+void main(){ vec4 t=texture2D(uMap,vUv); float a=blinds(vY,t.g); if(a<0.12) discard;
+  vec3 n=normalize(vN)*(gl_FrontFacing?1.0:-1.0), e=normalize(vE);
+  // The lids are a fold in the net: there the picture tells more than the shape.
+  n=normalize(mix(n,normalize(e+vec3(-0.25,0.35,0.0)),t.b*0.85));
+  // The light is ours, not the photo's: a soft key from above, a cool one from the side, a bright outline.
+  float key=max(0.0,dot(n,normalize(vec3(-0.45,0.62,0.64)))), side=max(0.0,dot(n,normalize(vec3(0.95,0.1,0.25)))), rim=pow(1.0-max(0.0,dot(n,e)),2.6), shine=pow(max(0.0,dot(reflect(-e,n),normalize(vec3(-0.35,0.55,0.76)))),22.0);
+  float skin=smoothstep(0.02,0.56,t.r), glint=smoothstep(0.58,0.85,t.r)*(1.0+t.b), wave=exp(-pow((fract(vY*0.5-uTime*0.09)-0.5)*22.0,2.0));
+  vec3 deep=uHue*uHue*0.03, mid=uHue*0.26, high=mix(uHue,vec3(1.0),0.60)*0.72;
+  float l=(0.03+0.95*key*key*key+0.16*side)*mix(0.10,1.0,skin)*(1.0-0.35*t.b);
+  vec3 c=mix(mix(deep,mid,smoothstep(0.0,0.40,l)),high,smoothstep(0.30,0.95,l));
+  c+=high*(shine*0.28*skin+glint*0.18)+uHue*(rim*0.55+wave*0.12);
+  c*=(0.93+0.07*sin(vY*260.0))*(1.0+0.30*uLevel);
+  gl_FragColor=vec4(c,a); }` })
     this.face = new THREE.Mesh(g, m); this.face.frustumCulled = false
     this.face.position.set(0, 0.05, 0.50 - front); this.inside.add(this.face)
+    const mine = this.face
+    void plate(f).then(img => { if (this.face === mine) { map.image = img; map.dispose(); map.needsUpdate = true } }).catch(() => {})
   }
 
   /** `aim`: -1..1, where the pointer is; the eyes go there first, the head follows a little. `yaw`: where the viewer stands; the head turns there in its own time. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { POINTS, settle, triangles } from '../src/face.ts'
+import { POINTS, features, refine, settle, triangles } from '../src/face.ts'
 
 const net = (...ts: number[][]) => ts.flatMap(([a, b, c]) => [{ start: a, end: b }, { start: b, end: c }, { start: c, end: a }])
 
@@ -26,4 +26,29 @@ test('a tilted head is turned upright and gets a standard size', () => {
   assert.ok(Math.abs(at(454)[0] - at(234)[0] - 1) < 1e-3)
   assert.ok(Math.abs(at(454)[1] - at(234)[1]) < 1e-3)
   assert.ok(at(10)[1] > 0 && at(152)[1] < 0 && Math.abs(at(10)[0]) < 1e-3)
+})
+
+test('a refined net has four times the triangles, stays closed and keeps picture and place together', () => {
+  // A 3 x 3 grid, flat, with the picture laid straight over it.
+  const pos: number[] = [], uv: number[] = [], tri: number[] = []
+  for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) { pos.push(x, y, 0); uv.push(x / 2, y / 2) }
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) { const a = y * 3 + x; tri.push(a, a + 1, a + 3, a + 1, a + 4, a + 3) }
+  const r = refine(pos, uv, tri)
+  assert.equal(r.tri.length, tri.length * 4)
+  assert.equal(r.pos.length / 3, 9 + 16)
+  assert.ok(Math.max(...r.tri) < 25 && r.pos.every(Number.isFinite))
+  for (let i = 0; i < 25; i++) { assert.ok(Math.abs(r.pos[i * 3] / 2 - r.uv[i * 2]) < 1e-9); assert.equal(r.pos[i * 3 + 2], 0) }
+})
+test('the light of the room goes, a dark brow stays, and what is outside the face does not matter', () => {
+  const n = 96, on = new Float32Array(n * n), grey = new Float32Array(n * n)
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x; on[i] = Math.hypot(x - 48, y - 48) < 40 ? 1 : 0
+    grey[i] = on[i] ? 0.3 + 0.5 * x / n : 0
+    if (Math.abs(y - 36) < 3 && Math.abs(x - 48) < 8) grey[i] *= 0.3
+  }
+  const { mark, deep } = features(grey, on, n), at = (x: number, y: number) => mark[y * n + x]
+  assert.ok(Math.abs(at(30, 62) - at(66, 62)) < 0.05, 'both cheeks alike')
+  assert.ok(at(48, 36) < 0.3, 'the brow is dark')
+  assert.ok(Math.abs(at(48, 86) - 0.5) < 0.1, 'no dark border')
+  assert.ok(deep[48 * n + 48] > 0.95 && deep[0] === 0 && deep[48 * n + 9] < 0.3)
 })

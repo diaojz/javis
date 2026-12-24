@@ -6,7 +6,7 @@ export type Look = 'holo' | 'gold'
 interface P { x: number; y: number; z: number }
 /** The model finds 478 points; the last ten are irises and belong to no triangle. */
 export const POINTS = 468
-const LEFT = 234, RIGHT = 454, TOP = 10, CHIN = 152, EYES = [33, 133, 362, 263], CUT = 512
+const LEFT = 234, RIGHT = 454, TOP = 10, CHIN = 152, EYES = [33, 133, 362, 263], CUT = 640
 
 /** The library lists the net as lines, three in a row for each triangle. Open rims except the outline (eyes, mouth) are closed. */
 export function triangles(lines: { start: number; end: number }[]): { tri: number[]; rim: number[] } {
@@ -48,6 +48,74 @@ export function settle(pts: P[], w: number, h: number): number[] {
   const eyes = mid(...EYES), side = mid(LEFT, RIGHT), out: number[] = []
   for (let i = 0; i < POINTS; i++) { const p = at(i), e = sub(p, eyes), s = sub(p, side); out.push(dot(s, x) / size, dot(e, y) / size, dot(s, z) / size) }
   return out.map(v => Math.round(v * 1e4) / 1e4)
+}
+
+/** Loop subdivision: the same face with four times the triangles and no corners. Place and picture move together, so the picture stays where it was. */
+export function refine(pos: number[], uv: number[], tri: number[]): { pos: number[]; uv: number[]; tri: number[] } {
+  const n = pos.length / 3, at = (i: number) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2], uv[i * 2], uv[i * 2 + 1]]
+  const edges = new Map<number, { a: number; b: number; far: number[]; id: number }>(), key = (a: number, b: number) => Math.min(a, b) * n + Math.max(a, b)
+  for (let i = 0; i < tri.length; i += 3) for (let k = 0; k < 3; k++) {
+    const a = tri[i + k], b = tri[i + (k + 1) % 3], c = tri[i + (k + 2) % 3], e = edges.get(key(a, b))
+    if (e) e.far.push(c); else edges.set(key(a, b), { a, b, far: [c], id: n + edges.size })
+  }
+  const around: number[][] = Array.from({ length: n }, () => []), rim: number[][] = Array.from({ length: n }, () => [])
+  for (const { a, b, far } of edges.values()) { around[a].push(b); around[b].push(a); if (far.length === 1) { rim[a].push(b); rim[b].push(a) } }
+  const mix = (parts: [number, number][]) => parts.reduce((s, [i, w]) => { const p = at(i); return s.map((v, k) => v + p[k] * w) }, [0, 0, 0, 0, 0]), all: number[][] = []
+  for (let i = 0; i < n; i++) {
+    const m = around[i].length, w = m === 3 ? 3 / 16 : 3 / (8 * m)
+    all.push(!m ? at(i) : rim[i].length ? (rim[i].length === 2 ? mix([[i, 0.75], [rim[i][0], 0.125], [rim[i][1], 0.125]]) : at(i)) : mix([[i, 1 - m * w], ...around[i].map(j => [j, w] as [number, number])]))
+  }
+  for (const { a, b, far } of edges.values()) all.push(far.length === 2 ? mix([[a, 0.375], [b, 0.375], [far[0], 0.125], [far[1], 0.125]]) : mix([[a, 0.5], [b, 0.5]]))
+  const out: number[] = [], id = (a: number, b: number) => edges.get(key(a, b))!.id
+  for (let i = 0; i < tri.length; i += 3) { const [a, b, c] = tri.slice(i, i + 3), x = id(a, b), y = id(b, c), z = id(c, a); out.push(a, x, z, x, b, y, z, y, c, x, y, z) }
+  return { pos: all.flatMap(p => p.slice(0, 3)), uv: all.flatMap(p => p.slice(3)), tri: out }
+}
+
+/** Three passes of a running mean are close to a soft round blur, whatever its size. */
+function soften(v: Float32Array, n: number, r: number): Float32Array {
+  let a = v
+  for (let pass = 0; pass < 6; pass++) {
+    const b = new Float32Array(a.length), step = pass % 2 ? n : 1, next = pass % 2 ? 1 : n
+    for (let l = 0; l < n; l++) {
+      const px = (i: number) => a[l * next + Math.min(n - 1, Math.max(0, i)) * step]
+      let sum = 0
+      for (let i = -r; i <= r; i++) sum += px(i)
+      for (let i = 0; i < n; i++) { b[l * next + i * step] = sum / (2 * r + 1); sum += px(i + r + 1) - px(i - r) }
+    }
+    a = b
+  }
+  return a
+}
+
+/** Take the light of the room out of a photo and keep the features. `on`: 1 on the face, 0 outside; both n x n.
+ *  `mark`: 0.5 is plain skin, darker for brows, lashes, lips and beard. `deep`: 0 at the outline, 1 well inside. */
+export function features(grey: Float32Array, on: Float32Array, n: number): { mark: Float32Array; deep: Float32Array } {
+  // Only skin counts for the mean: hair and background beside the cheek would draw a dark border.
+  const mean = (v: Float32Array, r: number) => { const a = soften(v.map((x, i) => x * on[i]), n, r), b = soften(on, n, r); return a.map((x, i) => x / Math.max(b[i], 1e-3)) }
+  const fine = mean(grey, Math.max(1, Math.round(n / 512))), wide = mean(grey, Math.round(n / 9)), rim = soften(on, n, Math.round(n / 14))
+  return {
+    mark: fine.map((x, i) => { const d = Math.log((x + 0.12) / (wide[i] + 0.12)); return on[i] > 0 ? 0.5 + 0.5 * Math.tanh(d * (d < 0 ? 1.15 : 0.8)) : 0.5 }),
+    deep: rim.map((x, i) => on[i] > 0 ? Math.min(1, Math.max(0, (x - 0.5) * 2)) : 0),
+  }
+}
+
+/** The saved picture, made ready for the light of the scene: red is `mark`, green is `deep`, blue is where the eyes are. */
+export async function plate(f: Face): Promise<HTMLCanvasElement> {
+  const img = new Image(); img.src = f.img; await img.decode()
+  const n = 512, c = document.createElement('canvas'); c.width = c.height = n
+  const g = c.getContext('2d', { willReadFrequently: true })!, read = () => { const d = g.getImageData(0, 0, n, n).data, v = new Float32Array(n * n); for (let i = 0; i < v.length; i++) v[i] = d[i * 4] / 255; return v }
+  g.drawImage(img, 0, 0, n, n); const grey = read()
+  g.fillStyle = '#000'; g.fillRect(0, 0, n, n); g.fillStyle = g.strokeStyle = '#fff'; g.beginPath()
+  for (let i = 0; i < f.tri.length; i += 3) { for (let k = 0; k < 3; k++) { const t = f.tri[i + k]; g[k ? 'lineTo' : 'moveTo'](f.uv[t * 2] * n, (1 - f.uv[t * 2 + 1]) * n) } g.closePath() }
+  g.fill('nonzero'); g.stroke()
+  const { mark, deep } = features(grey, read().map(v => v > 0.5 ? 1 : 0), n), d = g.createImageData(n, n)
+  const eyes = [[33, 133], [362, 263]].map(([a, b]) => { const x = f.uv[a * 2], y = 1 - f.uv[a * 2 + 1], u = f.uv[b * 2], v = 1 - f.uv[b * 2 + 1]; return { x: (x + u) / 2 * n, y: (y + v) / 2 * n, r: Math.max(1, Math.hypot(u - x, v - y) * n / 2) } })
+  for (let i = 0; i < mark.length; i++) {
+    const near = Math.min(...eyes.map(e => Math.hypot((i % n - e.x) / (e.r * 1.25), (Math.floor(i / n) - e.y) / (e.r * 0.8))))
+    d.data[i * 4 + 2] = 255 * Math.min(1, Math.max(0, (1 - near) * 2.2)); d.data[i * 4] = mark[i] * 255; d.data[i * 4 + 1] = deep[i] * 255; d.data[i * 4 + 3] = 255
+  }
+  g.putImageData(d, 0, 0)
+  return c
 }
 
 let model: Promise<{ find: FaceLandmarker; lines: { start: number; end: number }[] }> | null = null
