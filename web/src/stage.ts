@@ -6,7 +6,6 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { Atlas } from './api'
 import type { Target } from './machine'
 import type { Want } from './bonds'
-import { GROUND } from './glsl'
 import { LEVELS, Pace } from './pace'
 import type { Quality } from './pace'
 import { clamp, smooth, Spring } from './spring'
@@ -239,7 +238,7 @@ export class Stage {
   /** On to the next place: down to the shore, then let it grow. */
   onward() { if (this.locked) return; this.pace.poke(); this.face(); this.oncue(this.way.dest < LAND ? 'fall' : 'bell'); this.way.onward() }
   /** Away from the tree. `all`: right up into orbit instead of as far as somebody pulls. */
-  depart(all: boolean) { if (all && this.way.still && this.way.p === 0) return; this.told = false; this.over = 0; this.topic = -1; this.zoomed.to = 1; this.face(); this.pace.poke(); this.oncue('close'); if (all) this.way.leave(); else this.way.zoom(1.12) }
+  depart(all: boolean) { if (all && this.way.still && this.way.p === 0) return; this.told = false; this.over = 0; this.topic = -1; this.zoomed.to = 1; this.up.to = 0; this.face(); this.pace.poke(); this.oncue('close'); if (all) this.way.leave(); else this.way.zoom(1.12) }
   private face() { this.homing = true; this.vYaw = this.vPitch = 0; this.goYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = PITCH }
   explode(to: 0 | 1) {
     // The face of 守汐 makes its own noise when it moves.
@@ -256,11 +255,11 @@ export class Stage {
     if (!h) return
     const a = Math.atan2(h.x, h.z)
     if (!this.told) this.skip()
-    this.topic = c; this.pace.poke(3500); this.homing = true; this.vYaw = this.vPitch = 0; this.zoomed.to = 0.66
+    this.topic = c; this.pace.poke(3500); this.homing = true; this.vYaw = this.vPitch = 0; this.zoomed.to = 0.66; this.up.to = this.tree.form === 'suit' ? 0 : clamp(h.y - 0.35, -0.3, 1.1)
     this.goYaw = a + Math.round((this.yaw - a) / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = 0.06
   }
   home() {
-    this.pace.poke(3500); this.homing = true; this.vYaw = this.vPitch = 0; this.zoomed.to = 1; this.topic = -1
+    this.pace.poke(3500); this.homing = true; this.vYaw = this.vPitch = 0; this.zoomed.to = 1; this.up.to = 0; this.topic = -1
     this.goYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = PITCH
   }
   /** Straight to the tree, quickly but not abruptly. */
@@ -295,11 +294,12 @@ export class Stage {
       if (k >= 0) return { kind: 'part', key: this.parts[k].key }
     }
     const s = this.look(12), focus = this.tree.u.uFocus.value > 0.5, ps = this.tree.data.points, held = keep?.kind === 'memory' ? this.tree.where(keep.id) : undefined
-    let best = 1, at = -1
+    let best = Infinity, at = -1
+    const depth = this.tree.form === 'suit' ? 0 : 1.6         // leaves are solid: of two under the pointer the front one is meant
     for (let i = 0; i < ps.length; i++) {
       if ((focus && !this.tree.hot[i]) || s[i * 3 + 2] <= 0) continue
       const r = i === held ? reach * 1.7 : reach, d = ((s[i * 3] - x) ** 2 + (s[i * 3 + 1] - y) ** 2) / (r * r)
-      if (d < best) { best = d; at = i }
+      if (d < 1 && d + depth * s[i * 3 + 2] < best) { best = d + depth * s[i * 3 + 2]; at = i }
     }
     if (at >= 0) return { kind: 'memory', id: ps[at][0] }
     if (this.tree.form === 'suit') return this.covered(x, y) ? { kind: 'heart' } : null
@@ -353,10 +353,10 @@ export class Stage {
     this.tree.setDensity(lv.density); this.pace.poke()
     this.cam.aspect = w / h
     // Step back until the scene fits the space that the panels leave free.
-    this.fit.to = Math.max(1, h * 0.8 / Math.max(180, Math.min((w - left - right) * 1.02, h - bottom - top)))
+    this.fit.to = Math.max(1, h * 0.8 / Math.max(180, Math.min((w - left - right) * 0.80, h - bottom - top)))
     // In orbit the whole planet has to fit, also on a narrow screen.
     this.tall = Math.max(1, 0.56 * h / (0.8 * w))
-    this.shift.x.to = (right - left) / 2; this.shift.y.to = (bottom - top) / 2
+    this.shift.x.to = (right - left) * 0.42; this.shift.y.to = (bottom - top) / 2
     if (!this.begun) { this.fit.jump(this.fit.to); this.shift.x.jump(this.shift.x.to); this.shift.y.jump(this.shift.y.to) }
     const u = this.tree.u
     u.uView.value.set(w * dpr, h * dpr); u.uPx.value = dpr; u.uScale.value = h * dpr * 0.062; this.screenAt = -1e9
@@ -378,7 +378,9 @@ export class Stage {
     this.yaw += (this.goYaw - this.yaw) * k; this.pitch += (this.goPitch - this.pitch) * k
     this.fourth.v *= Math.exp(-dt * 7)
     const idle = this.calm ? 0 : dt, w = this.tree.u.uW.value
-    w.x += this.fourth.v * dt + idle * 0.03; w.y += this.fourth.v * dt * 0.5 + idle * 0.018
+    w.x += this.fourth.v * dt; w.y += this.fourth.v * dt * 0.5
+    // Leaves turned through the fourth dimension come home to their twigs; around 守汐 they drift for ever.
+    if (this.tree.form === 'suit') { w.x += idle * 0.03; w.y += idle * 0.018 } else w.multiplyScalar(Math.exp(-dt * 1.4))
 
     const u = this.tree.u
     u.uPulse.value += (this.energy - u.uPulse.value) * Math.min(1, dt * 7)
@@ -393,7 +395,7 @@ export class Stage {
     const here = smooth((p - 0.55) / 0.45), whole = flight.whole(p), sway = this.calm ? 0 : Math.sin(this.time * 0.21) * 0.035
     const yaw = this.yaw + sway - this.lean.x.step(dt) * 0.06 + flight.yaw(p), pitch = this.pitch + this.lean.y.step(dt) * 0.03 + flight.pitch(p), open = this.tree.apart.x
     const d = u.uDist.value = DIST * Math.exp(flight.far(p)) * (1 + (this.fit.step(dt) - 1) * here) * this.zoomed.step(dt) ** here * (1 + (this.tall - 1) * whole) * (1 + 0.04 * open)
-    this.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d).add(this.goal.copy(LOOK).setY(LOOK.y + flight.lift(p)))
+    this.cam.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d).add(this.goal.copy(LOOK).setY(LOOK.y + flight.lift(p) + this.up.step(dt) * here))
     // Never under water, however low somebody drags.
     const high = Planet.above(this.cam.position)
     if (high < LOWEST) this.cam.position.y += LOWEST - high
@@ -406,7 +408,7 @@ export class Stage {
     this.tree.update(dt, this.calm ? 12 : this.time, this.calm, this.wants)
 
     // 守汐 is not carried through the air: it gathers at the shore, whole, and the eye then goes up to its face.
-    this.planet.seeded = !suit; if (!suit) this.planet.u.uWet.value = 0
+    this.planet.seeded = !suit; if (!suit) this.planet.u.uWet.value = here
     if (suit) {
       const s = this.being!, there = p > flight.stands
       if (there && !s.group.visible) s.assemble(yaw)
@@ -426,7 +428,7 @@ export class Stage {
     this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, grown) - 0.3) / 0.65), d)
     this.planet.draw(this.gl, this.cam)
     // On the way to its face the figure sinks and grows; its reflection would stand beside the head, so it goes out first.
-    this.planet.reflect(this.gl, this.scene, this.cam, d > 8 && d < 160 ? suit ? 1 - smooth(flight.near(p) / 0.12) : 1 : 0)
+    this.planet.reflect(this.gl, this.scene, this.cam, suit ? d > 8 && d < 160 ? 1 - smooth(flight.near(p) / 0.12) : 0 : d < 160 ? 1 : 0, suit ? 0 : 0.10 * here)
     this.composer.render(dt); this.pace.end()
     this.place(now)
   }
@@ -450,6 +452,8 @@ export class Stage {
     return this.shown
   }
   private goal = new THREE.Vector3()
+  /** Looking at a topic high up, the eye goes up with it. */
+  private up = new Spring(0, 5)
 
   /** Decide which connections should live now: the pointer to what it touches, that memory to its real relatives. */
   private reach(now: number) {
@@ -527,7 +531,7 @@ export class Stage {
     for (const { i } of order) {
       const l = this.isles[i], h = this.tree.homes[i]
       if (!l || !h) continue
-      this.project(v.set(h.x, Math.max(GROUND + 0.1, h.y - this.tree.sizes[i] * 0.66 - 0.16), h.z))
+      this.project(this.tree.tag(i, v))
       const z = v.z
       let y = v.y
       if (i === this.topic) {

@@ -183,7 +183,7 @@ vec3 soft(vec2 p){ vec2 e=1.0/vec2(textureSize(uView,0)); vec3 c=at(p); float m=
 void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
   // Under the tree the eye rests on the tree: what is far goes out of focus, darker and into the blue of the night.
   if(uSoft>0.001){ float z=uZ.x*uZ.y/(uZ.y-deep*(uZ.y-uZ.x)), off=smoothstep(uZ.z*1.1,uZ.z*1.1+16.0,z)*uSoft; c=mix(c,texture2D(uLens,vUv).rgb,smoothstep(0.0,0.45,off));
-    float l=dot(c,vec3(0.25,0.55,0.20)); c=mix(c,vec3(0.34,0.80,1.25)*l/(1.0+l*1.6),0.80*uSoft)*mix(1.0,0.42,uSoft); }
+    float l=dot(c,vec3(0.25,0.55,0.20)); c=mix(c,vec3(0.26,0.66,1.30)*l/(1.0+l*1.6),0.88*uSoft*mix(0.62,1.0,smoothstep(0.0,0.35,off)))*mix(1.0,0.34,uSoft*mix(0.42,1.0,smoothstep(0.0,0.30,off))); }
   gl_FragColor=vec4(c+grain(gl_FragCoord.xy)/600.0,1.0); gl_FragDepth=deep; }` }))
     this.seed = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.u, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
       vertexShader: `uniform float uGlimmer; varying vec2 vP; varying float vFar; void main(){ vP=position.xy; vec4 m=viewMatrix*vec4(0.0,${f(GROUND + 0.17)},0.0,1.0); float z=-m.z, s=max(0.95,z*uGlimmer*26.0); vFar=smoothstep(0.95,3.0,s); m.xy+=position.xy*s; gl_Position=projectionMatrix*m; }`,
@@ -244,9 +244,9 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
     if (this.u.uSoft.value > 0.001) for (const i of [0, 1]) { gl.setRenderTarget(this.far[i]); gl.render(this.lensed[i], cam) }
     gl.setRenderTarget(old); gl.setClearColor(c, a)
   }
-  /** The tree upside down, as the water sees it. Only drawn while there is water to see it in. */
-  reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, strength: number) {
-    this.u.uMirrorA.value = strength
+  /** The tree upside down, as the water sees it. `film`: how high over the sea that water stands, for the film of it on the island. Only drawn while there is water to see it in. */
+  reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, strength: number, film = 0) {
+    this.u.uMirrorA.value = strength; this.flip.elements[13] = 2 * (SEA + film)
     if (strength <= 0) return
     const e = this.eye
     e.matrixWorld.multiplyMatrices(this.flip, cam.matrixWorld); e.matrixWorldInverse.multiplyMatrices(cam.matrixWorldInverse, this.flip)
@@ -254,7 +254,7 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
     e.projectionMatrix.copy(cam.projectionMatrix); for (const i of [0, 4, 8, 12]) e.projectionMatrix.elements[i] *= -1
     e.projectionMatrixInverse.copy(e.projectionMatrix).invert()
     // What is under water has no reflection. Left in, it would stand on the far water as a ghost. So the near plane is laid into the sea (after Lengyel).
-    const c = this.cutter.set(0, 1, 0, -SEA).applyMatrix4(this.turned.copy(e.matrixWorld).transpose()), m = e.projectionMatrix.elements
+    const c = this.cutter.set(0, 1, 0, -SEA - film).applyMatrix4(this.turned.copy(e.matrixWorld).transpose()), m = e.projectionMatrix.elements
     const q = this.corner.copy(c).applyMatrix4(this.turned.copy(e.projectionMatrixInverse).transpose())
     q.set(Math.sign(q.x), Math.sign(q.y), 1, 1).applyMatrix4(e.projectionMatrixInverse)
     c.multiplyScalar(2 / c.dot(q)); m[2] = c.x - m[3]; m[6] = c.y - m[7]; m[10] = c.z - m[11]; m[14] = c.w - m[15]
@@ -270,7 +270,7 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
 const RAY = 'varying vec3 vD; void main(){ vD=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.0); gl_Position=vec4(position.xy,0.0,1.0); }'
 
 const GROUND_ = /* glsl */`${LAND}${AIR}
-uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWet,uWay,uFocus; uniform sampler2D uMirror; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
+uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWet,uWay,uFocus,uForm; uniform vec3 uLamp; uniform sampler2D uMirror; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
 /** Threads of light in the ground. All of them lead to one place. */
 float threads(vec3 q, float foot, float r){ float s=0.0, lam=170.0, a=1.0; vec3 p=q+(vec3(ns(q/60.0),ns(q/60.0+7.0),ns(q/60.0+13.0))-0.5)*46.0;
   for(int i=0;i<5;i++){ float seen=smoothstep(2.0,7.0,lam/foot); if(seen<=0.0) break; float n=abs(ns(p/lam+float(i)*4.3)-0.5), wide=max(0.012,foot/lam*1.1); s+=a*seen*exp(-n*n/(wide*wide))*min(1.0,0.012/wide*1.6)*(0.5+0.5*pow(0.5+0.5*sin(r/lam*5.0+uTime*0.5+float(i)),3.0)); a*=0.72; lam*=0.36; p=TURN*p; }
@@ -291,13 +291,13 @@ void main(){
     vec3 c=mix(wood,dry,smoothstep(0.42,0.74,ns(vQ/240.0+4.0)+0.25*(mix1-0.5))); c*=0.75+0.5*mix2; c=mix(c,stone,smoothstep(0.35,0.72,high+steep*0.9)); c=mix(vec3(0.42,0.34,0.27),c,smoothstep(0.10,0.55,h+0.15*(mix2-0.5))); c=mix(c,vec3(0.72,0.70,0.76),smoothstep(0.62,0.80,high-steep*0.6));
     c=mix(c,vec3(0.030,0.030,0.036),smoothstep(12.0,6.0,r));
     float s=max(0.0,dot(N,SUN)); col=c*(sun*s*0.32+sky*(0.55+0.45*dot(N,n)));
-    col+=c*uHue*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
+    col+=c*mix(uLamp,uHue,uForm)*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
     float grows=smoothstep(0.0,0.6,h)*smoothstep(0.75,0.35,high); col+=mix(uHue,uHue2,mix1)*web*grows*night*(0.055+0.30*exp(-r/330.0))*smoothstep(5.0,40.0,r)*(1.0-0.6*uFocus);
     // Where 守汐 hangs over the shore the tide has just left: a film of water on the sand, whole underneath, in patches further out.
     if(uWet*uMirrorA>0.0&&r<8.0){ vec4 a=nd(vQ*1.1+5.0), b=nd(vQ*4.3+vec3(uTime*0.10,0.0,uTime*0.07)); float film=uWet*uMirrorA*smoothstep(7.5,2.5,r+(a.x-0.5)*3.0);
       vec3 g=vec3(a.y,0.0,a.w)*0.010+vec3(b.y,0.0,b.w)*0.007, W=normalize(n-g), v=reflect(d,W); v=normalize(v+n*max(0.0,0.02-dot(v,n))); float F=0.02+0.98*pow(1.0-max(dot(W,-d),0.0),5.0);
       vec3 t, back=air(vW+n*0.4,v,1e9,8,t); vec2 uv=gl_FragCoord.xy/uRes; uv.x=1.0-uv.x; uv+=vec2(-g.x*0.55,-abs(g.z)*0.9)*min(1.0,9.0/far);
-      vec3 m=textureLod(uMirror,uv,0.6).rgb*0.6+textureLod(uMirror,uv,2.2).rgb*0.4; col=mix(col*(1.0-0.45*film),back,F*film*0.8)+m*film*clamp(F*1.5+0.10,0.0,0.85); }
+      vec3 m=textureLod(uMirror,uv,0.6).rgb*0.6+textureLod(uMirror,uv,2.2).rgb*0.4; col=mix(col*(1.0-0.45*film),back,F*film*0.8)+m*film*clamp(F*1.5+mix(0.55,0.10,uForm),0.0,0.85); }
   }
   if(wet>0.0){
     // Waves: a long swell and two finer ones. What is too fine to see from here turns into a softer mirror.
@@ -311,8 +311,8 @@ void main(){
     // Sunlight on a rough sea.
     float ro=mix(0.10,0.26,smoothstep(0.0,60.0,foot)); vec3 hv=normalize(SUN-d); float nh=max(0.0,dot(n,hv)), a2=ro*ro*ro*ro, dd=nh*nh*(a2-1.0)+1.0; sea+=sun*(0.02+0.98*pow(1.0-max(0.0,dot(hv,-d)),5.0))*a2/(3.1416*dd*dd)*0.25*smoothstep(-0.03,0.05,mu)/max(0.12,dot(n,-d));
     sea=mix(sea,back,F);
-    if(uMirrorA>0.0){ vec2 uv=gl_FragCoord.xy/uRes, off=(W-n).xz; uv.x=1.0-uv.x; vec2 sh=vec2(off.x*0.55,-abs(off.y)*0.9-off.y*0.4)*min(1.0,9.0/far); float lod=clamp(blur*18.0,0.0,4.0); vec3 m=textureLod(uMirror,uv+sh,lod).rgb*0.5+textureLod(uMirror,uv+sh*1.9,lod+1.0).rgb*0.5; sea+=m*clamp(F*1.5+0.10,0.0,0.85)*smoothstep(90.0,30.0,r)*uMirrorA; }
-    sea+=uHue*shine*0.10*exp(-r*0.16)*exp(min(h,0.0)*0.5);
+    if(uMirrorA>0.0){ vec2 uv=gl_FragCoord.xy/uRes, off=(W-n).xz; uv.x=1.0-uv.x; vec2 sh=vec2(off.x*0.55,-abs(off.y)*0.9-off.y*0.4)*min(1.0,9.0/far); float lod=clamp(blur*18.0,0.0,4.0); vec3 m=textureLod(uMirror,uv+sh,lod).rgb*0.5+textureLod(uMirror,uv+sh*1.9,lod+1.0).rgb*0.5; sea+=m*clamp(F*1.5+mix(0.50,0.10,uForm),0.0,0.85)*smoothstep(90.0,30.0,r)*uMirrorA; }
+    sea+=mix(uLamp,uHue,uForm)*shine*0.10*exp(-r*0.16)*exp(min(h,0.0)*0.5);
     // Life in the shallows, brighter where the water moves.
     float shore=exp(min(h,0.0)*1.1); sea+=mix(uHue2,uHue,0.6)*night*(web*0.028*shore+shore*0.006*smoothstep(4.0,40.0,r))*(1.0-0.6*uFocus);
     col=mix(col,sea,wet);

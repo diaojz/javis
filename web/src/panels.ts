@@ -248,7 +248,7 @@ const search: Panel = async (c, box, alive, arg) => {
         const save = h('button', { type: 'button', class: 'ghost', onclick: act(async () => {
           const body = `问：${text}\n\n${full.replace(/\s?\[\d+\]/g, '')}\n\n来源：\n${web.map(w => `[W${w.n}] ${w.title} ${w.url}`).join('\n')}`
           const r = await post<{ duplicate?: boolean }>(`/p/${pid}/note`, { text: body, title: `【资料】${text.slice(0, 60)}` })
-          save.replaceWith(h('p', { class: 'hint' }, r.duplicate ? '之前已经存过了' : '已存入记忆，树上多了新的精灵'))
+          save.replaceWith(h('p', { class: 'hint' }, r.duplicate ? '之前已经存过了' : '已存入记忆，树上长出了新叶'))
           if (!r.duplicate && pid === c.pid) await c.refresh()
         }) }, '存入记忆')
         foot.append(save)
