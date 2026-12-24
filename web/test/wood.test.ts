@@ -72,3 +72,15 @@ test('leaves never take the coral that means "found"', () => {
     assert.ok(d >= 25, `person ${hue}, topic ${k}/${K}: ${d}`)
   }
 })
+
+test('limbs never bulge like a bent pipe, and no root is seen end on from the front', () => {
+  for (const K of [1, 2, 3, 5, 8, 12, 14]) for (const arms of [1, 3, 5, 6]) {
+    const s = Array(K).fill(1 / K), at = pads(s)
+    for (const c of cords(at, s, arms)) {
+      const limb = c.p.filter((_, i) => c.w[i] >= 0.45), a = limb[0].y, b = limb[limb.length - 1].y
+      if (c.main) assert.ok(Math.max(...limb.map(p => p.y)) <= Math.max(a, b) + 0.13, `limb ${K}/${arms}/${c.topic}`)
+      const tip = c.p[0], foot = c.p[18], turn = Math.abs(Math.atan2(tip.x - foot.x, tip.z - foot.z))
+      assert.ok(turn > 0.3, `root ${K}/${arms}: ${turn.toFixed(2)}`)
+    }
+  }
+})

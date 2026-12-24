@@ -30,10 +30,13 @@ export function pads(shares: number[]): Pad[] {
     if (k === top) return { x: 0.14, y: 1.60, z: -0.16, size: Math.min(0.80, size) }
     const M = N - (top < 0 ? 0 : 1), t = M === 1 ? 0.3 : n / (M - 1), odd = n++ % 2, a = -(50 + 260 * t) * Math.PI / 180, front = Math.cos(a), side = Math.sin(a)
     const r = 1.50 + 0.22 * Math.abs(side) + (odd ? 0.16 : -0.05) + many * (odd ? 0.32 : -0.22)
-    return { x: side * r * (side > 0 ? 1.06 : 0.97), y: 0.80 - 0.50 * front + (side > 0 ? 0.13 : -0.07) + (odd ? 0.10 : -0.06) + 0.10 * (hash(k + 2) - 0.5), z: front * r * 0.94, size }
+    return { x: side * r * (side > 0 ? 1.06 : 0.97), y: 0.80 - (front > 0 ? 0.10 : 0.50) * front + (side > 0 ? 0.13 : -0.07) + (odd ? 0.10 : -0.06) + 0.10 * (hash(k + 2) - 0.5), z: front * r * 0.94, size }
   })
 }
 export const rootAngle = (i: number, arms: number) => (i / arms) * TAU + 0.55 + 0.35 * hash(i + 60)
+
+/** A root that runs straight at the viewer, or straight away, is seen end on and looks like a stump. This turns it to the nearer side. */
+export const aside = (a: number) => { const b = wrap(a + 0.12), c = Math.abs(b) < TAU / 4 ? b : wrap(b + TAU / 2); return a + (c < 0 ? -1 : 1) * 0.62 * Math.max(0, 1 - Math.abs(c) / 1.1) }
 
 /** All the thick wood, as cords that run without a break from the tip of a root to the end of a limb. */
 export function cords(at: Pad[], shares: number[], arms: number): Cord[] {
@@ -55,25 +58,26 @@ export function cords(at: Pad[], shares: number[], arms: number): Cord[] {
       const g = girth(y) * (1 + 0.16 * q(2) + 0.12 * Math.sin(y * 3.1 + j * 2.4)); return V(midX(y) + Math.sin(a) * g, y, midZ(y) + Math.cos(a) * g)
     }
     // The root, from its tip inwards. Cords next to each other share a root; every kind of memory has at least one.
-    const arm = Math.floor(j / M * arms), base = slot + 0.95 * (-1.5 - 0.28), ra = base + wrap(rootAngle(arm, arms) - base) * 0.55 + 0.5 * q(3), far = 1.15 + 1.25 * hash(id + 4) ** 1.3 + (main ? 0.25 : 0)
+    const arm = Math.floor(j / M * arms), base = slot + 0.95 * (-1.5 - 0.28), ra = aside(base + wrap(rootAngle(arm, arms) - base) * 0.55 + 0.5 * q(3)), far = 1.15 + 1.25 * hash(id + 4) ** 1.3 + (main ? 0.25 : 0)
     const lie = (l: number, a: number, y: number) => V(midX(-1.6) + Math.sin(a) * l, GROUND + y, midZ(-1.6) + Math.cos(a) * l)
-    add(lie(far, ra + 0.55 * q(5), -0.075), 0.007, 0)
-    add(lie(far * 0.76, ra + 0.42 * q(6), -0.030 + 0.05 * q(7)), fat * 0.34, 0.05)
-    add(lie(far * 0.52, ra - 0.34 * q(8), -0.020 + 0.07 * hash(id + 9)), fat * 0.62, 0.10)
+    add(lie(far, ra + 0.24 * q(5), -0.075), 0.007, 0)
+    add(lie(far * 0.76, ra + 0.20 * q(6), -0.040 + 0.02 * q(7)), fat * 0.34, 0.05)
+    add(lie(far * 0.52, ra - 0.16 * q(8), -0.012 + 0.03 * hash(id + 9)), fat * 0.62, 0.10)
     add(lie(0.36 + far * 0.20, ra + 0.20 * q(10), 0.035 + 0.05 * hash(id + 11)), fat * 0.92, 0.15)
     for (const y of [-1.30, -1.02, -0.72, -0.42, -0.14, 0.10, 0.34]) add(ring(y), fat * (y < -1.2 ? 1.12 : 1 - 0.10 * Math.exp(-(((y - HEART) / 0.25) ** 2))), FOOT + (FORK - FOOT) * (y + 1.30) / (y0 + 1.30))
     if (y0 > 0.56) add(ring(0.56), fat * 0.96, FOOT + (FORK - FOOT) * 1.86 / (y0 + 1.30))
     if (y0 > 0.82) add(ring(0.80), fat * 0.90, FOOT + (FORK - FOOT) * 2.10 / (y0 + 1.30))
-    // The limb: out, a knee, level, and under its cloud.
+    // The limb: one easy sweep from the trunk to under its cloud. It never climbs above both of its ends by much, or it looks like a bent pipe.
     const from = V(midX(y0), y0, midZ(y0)), out = V(h.x - from.x, 0, h.z - from.z), len = out.length(), d = out.clone().normalize(), s = V(d.z, 0, -d.x), end = 0.012 + 0.030 * Math.sqrt(shares[topic] * 3), thick = main ? 0.052 + 0.062 * Math.sqrt(shares[topic]) : fat * 0.62
-    const way = (k: number) => FORK + (TIP - FORK) * k, jog = (hash(topic + 5) - 0.5) * 0.34, wind = (k: number) => main ? V() : s.clone().multiplyScalar(Math.cos(k * 9 + j) * thick * 1.25).add(V(0, Math.sin(k * 9 + j) * thick * 1.25, 0))
+    const way = (k: number) => FORK + (TIP - FORK) * k, jog = (hash(topic + 5) - 0.5) * 0.20, wind = (k: number) => main ? V() : s.clone().multiplyScalar(Math.cos(k * 9 + j) * thick * 1.25).add(V(0, Math.sin(k * 9 + j) * thick * 1.25, 0))
     const limb = (k: number, side: number, y: number) => from.clone().addScaledVector(d, len * k).addScaledVector(s, side).setY(y).add(wind(k))
     if (apex) { add(limb(0.35, 0.08, y0 + 0.02), thick, way(0.1)); add(limb(0.8, -0.05, y0 + 0.22), thick * 0.8, way(0.5)); add(V(h.x, h.y - 0.25, h.z).add(wind(1).multiplyScalar(0.3)), end, TIP) }
     else {
-      add(limb(0.20, jog * 0.25, y0 + 0.13), thick * 1.05, way(0.14))
-      add(limb(0.42, jog, (y0 + h.y) / 2 + 0.12 + 0.10 * (hash(topic + 8) - 0.3)), thick * 0.88, way(0.38))
-      add(limb(0.66, jog * 0.35, h.y - 0.29 + 0.09 * (hash(topic + 12) - 0.5)), thick * (main ? 0.66 : 0.45), way(0.66))
-      add(limb(main ? 0.93 : 0.82, -jog * 0.18, h.y - 0.24), main ? end : 0.006, main ? TIP : way(0.85))
+      const rise = (k: number) => y0 + (h.y - 0.24 - y0) * k + (0.07 + 0.03 * hash(topic + 8)) * Math.sin(Math.PI * k)
+      add(limb(0.20, jog * 0.4, rise(0.20)), thick * 1.05, way(0.14))
+      add(limb(0.42, jog, rise(0.42)), thick * 0.88, way(0.38))
+      add(limb(0.66, jog * 0.5, rise(0.66)), thick * (main ? 0.66 : 0.45), way(0.66))
+      add(limb(main ? 0.93 : 0.82, -jog * 0.18, rise(main ? 0.93 : 0.82)), main ? end : 0.006, main ? TIP : way(0.85))
     }
     const c = new CatmullRomCurve3(pts, false, 'centripetal'), n = 84, last = pts.length - 1, line: Vector3[] = [], rr: number[] = [], ww: number[] = []
     for (let i = 0; i <= n; i++) { const t = i / n, x = t * last, a = Math.min(last - 1, Math.floor(x)), f = x - a; line.push(c.getPoint(t)); rr.push(r[a] + (r[a + 1] - r[a]) * f); ww.push(w[a] + (w[a + 1] - w[a]) * f) }
