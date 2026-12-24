@@ -1,13 +1,14 @@
 export type Quality = 'max' | 'even'
-/** From best to cheapest: pixels, glow, edge samples, share of decoration, pixels of the planet. The glow fades before it is switched off, so a step cannot be seen as a jump. */
+/** From best to cheapest: pixels, glow, edge samples, share of decoration, pixels of the planet. The planet fills the first picture anybody sees, so at the best level it gets every pixel of a large laptop screen. The glow fades before it is switched off, so a step cannot be seen as a jump. */
 export const LEVELS = [
-  { dpr: 2, bloom: 0.5, samples: 4, density: 1, planet: 1.3e6 },
-  { dpr: 1.6, bloom: 0.5, samples: 4, density: 0.85, planet: 1.0e6 },
-  { dpr: 1.3, bloom: 0.45, samples: 2, density: 0.6, planet: 0.7e6 },
+  { dpr: 2, bloom: 0.5, samples: 4, density: 1, planet: 5.4e6 },
+  { dpr: 2, bloom: 0.5, samples: 4, density: 0.9, planet: 2.6e6 },
+  { dpr: 1.6, bloom: 0.5, samples: 4, density: 0.85, planet: 1.8e6 },
+  { dpr: 1.3, bloom: 0.45, samples: 2, density: 0.6, planet: 1.1e6 },
   { dpr: 1, bloom: 0.4, samples: 2, density: 0.35, planet: 0.45e6 },
   { dpr: 1, bloom: 0, samples: 0, density: 0.15, planet: 0.25e6 },
 ]
-const FIRST: Record<Quality, number> = { max: 0, even: 2 }
+const FIRST: Record<Quality, number> = { max: 0, even: 3 }
 
 /** Decides when to draw and how richly. A picture nobody touches does not need sixty frames, and a 120 Hz screen does not need twice the heat. */
 export class Pace {

@@ -418,7 +418,7 @@ export class Stage {
     this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
     this.planet.u.uRise.value = this.rise
     this.pace.begin()
-    this.planet.update(this.calm ? 12 : this.time, this.cam, p)
+    this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, flight.grown(p)) - 0.3) / 0.65), d)
     this.planet.draw(this.gl, this.cam)
     this.planet.reflect(this.gl, this.scene, this.cam, d > 8 && d < 160)
     this.composer.render(dt); this.pace.end()

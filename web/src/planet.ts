@@ -130,6 +130,10 @@ export class Planet {
   /** Where the ground is in every pixel (place and pixel size), then what it looks like. The relief is drawn over itself many times, but lit only once. */
   private spots = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(2, 2, THREE.FloatType) })
   private view = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false })
+  /** The same picture out of focus, a quarter as wide: what lies behind the grown tree. */
+  private far = [0, 1].map(() => new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false }))
+  private lens: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[]
+  private lensed = [new THREE.Scene(), new THREE.Scene()]
   private relief = new THREE.Scene()
   private light = new THREE.Scene()
   private mirror = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
@@ -139,7 +143,7 @@ export class Planet {
   constructor(gl: THREE.WebGLRenderer, tree: { uHue: THREE.IUniform; uHue2: THREE.IUniform; uGrow: THREE.IUniform; uGlow: THREE.IUniform; uPulse: THREE.IUniform; uFocus: THREE.IUniform }) {
     const S = rings(), B = S.length
     this.spots.texture.type = gl.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType
-    this.u = { ...tree, uTime: { value: 0 }, uSky: { value: 1 }, uAlt: { value: 0 }, uStars: { value: 1 }, uGlimmer: { value: 0.001 }, uRise: { value: 0 }, uWay: { value: 0 }, uMirror: { value: this.mirror.texture }, uMirrorA: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uHigh: { value: null }, uNoise: { value: lattice() }, uSpots: { value: this.spots.texture }, uView: { value: this.view.texture }, uDeep: { value: this.spots.depthTexture } }
+    this.u = { ...tree, uTime: { value: 0 }, uSky: { value: 1 }, uAlt: { value: 0 }, uStars: { value: 1 }, uGlimmer: { value: 0.001 }, uRise: { value: 0 }, uWay: { value: 0 }, uMirror: { value: this.mirror.texture }, uMirrorA: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uHigh: { value: null }, uNoise: { value: lattice() }, uSpots: { value: this.spots.texture }, uView: { value: this.view.texture }, uDeep: { value: this.spots.depthTexture }, uSoft: { value: 0 }, uLens: { value: this.far[1].texture }, uZ: { value: new THREE.Vector3(0.1, 1, 7) } }
 
     const at = new Float32Array(AROUND * B * 3), ix = new Uint32Array(AROUND * (B - 1) * 6)
     for (let b = 0; b < B; b++) for (let a = 0; a < AROUND; a++) {
@@ -160,15 +164,24 @@ void main(){ float h=texelFetch(uHigh,ivec2(gl_VertexID%${AROUND},gl_VertexID/${
     const all = new THREE.PlaneGeometry(2, 2), full = (fragmentShader: string) => new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: this.u, depthTest: false, depthWrite: false, vertexShader: RAY, fragmentShader }))
     const sky = full(`${LAND}${AIR} uniform highp sampler2D uSpots; varying vec3 vD; void main(){ if(texelFetch(uSpots,ivec2(gl_FragCoord.xy),0).w>0.0) discard; vec3 d=normalize(vD); gl_FragColor=vec4(heaven(cameraPosition,d,18,uGlimmer,true)*uSky,1.0); }`)
     const lit = full(GROUND_)
+    // A round aperture: points on a spiral, evenly spread over the disc, so that lights become discs and not smears. A second small pass closes the gaps.
+    const lens = (from: THREE.Texture, body: string) => new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: { uFrom: { value: from }, uSoft: this.u.uSoft }, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }', fragmentShader: `uniform sampler2D uFrom; uniform float uSoft; varying vec2 vUv; void main(){ vec2 e=1.0/vec2(textureSize(uFrom,0)); vec3 c=vec3(0.0); ${body} gl_FragColor=vec4(c,1.0); }` }))
+    this.lens = [lens(this.view.texture, `float all=0.0, R=0.020*uSoft; for(int i=0;i<56;i++){ float k=(float(i)+0.5)/56.0, a=float(i)*2.39996, r=sqrt(k)*R; vec3 s=min(texture2D(uFrom,vUv+vec2(cos(a)*e.x/e.y,sin(a))*r).rgb,vec3(12.0)); float g=1.0+dot(s,vec3(0.33))*0.6; c+=s*g; all+=g; } c/=all;`),
+      lens(this.far[0].texture, 'for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) c+=texture2D(uFrom,vUv+vec2(x,y)*e*1.4).rgb/9.0;')]
+    this.lens.forEach((m, i) => { m.frustumCulled = false; this.lensed[i].add(m) })
     this.back = new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: this.u, depthFunc: THREE.AlwaysDepth, vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
-      fragmentShader: `uniform sampler2D uView; uniform highp sampler2D uDeep; varying vec2 vUv; ${TONE} 
+      fragmentShader: `uniform sampler2D uView,uLens; uniform highp sampler2D uDeep; uniform float uSoft; uniform vec3 uZ; varying vec2 vUv; ${TONE} 
 vec3 at(vec2 p){ return texture2D(uView,p).rgb; } float lum(vec3 c){ float l=dot(c,vec3(0.3,0.59,0.11)); return sqrt(l/(1.0+l)); }
 /** Smooths ridges against the sky along their direction (after Lottes' FXAA). */
 vec3 soft(vec2 p){ vec2 e=1.0/vec2(textureSize(uView,0)); vec3 c=at(p); float m=lum(c), a=lum(at(p+vec2(-e.x,e.y))), b=lum(at(p+e)), g=lum(at(p-e)), h=lum(at(p+vec2(e.x,-e.y)));
   float lo=min(m,min(min(a,b),min(g,h))), hi=max(m,max(max(a,b),max(g,h))); if(hi-lo<max(0.03,hi*0.12)) return c;
   vec2 d=vec2((g+h)-(a+b),(a+g)-(b+h)); d=clamp(d/(min(abs(d.x),abs(d.y))+max((a+b+g+h)*0.03,0.004)),-8.0,8.0)*e;
   vec3 x=0.5*(at(p-d/6.0)+at(p+d/6.0)), y=x*0.5+0.25*(at(p-d*0.5)+at(p+d*0.5)); float l=lum(y); return l<lo||l>hi?x:y; }
-void main(){ gl_FragColor=vec4(soft(vUv)+grain(gl_FragCoord.xy)/600.0,1.0); gl_FragDepth=texture2D(uDeep,vUv).x; }` }))
+void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
+  // Under the tree the eye rests on the tree: what is far goes out of focus, darker and into the blue of the night.
+  if(uSoft>0.001){ float z=uZ.x*uZ.y/(uZ.y-deep*(uZ.y-uZ.x)), off=smoothstep(uZ.z*1.1,uZ.z*1.1+16.0,z)*uSoft; c=mix(c,texture2D(uLens,vUv).rgb,smoothstep(0.0,0.45,off));
+    float l=dot(c,vec3(0.25,0.55,0.20)); c=mix(c,vec3(0.34,0.80,1.25)*l/(1.0+l*1.6),0.80*uSoft)*mix(1.0,0.42,uSoft); }
+  gl_FragColor=vec4(c+grain(gl_FragCoord.xy)/600.0,1.0); gl_FragDepth=deep; }` }))
     this.seed = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: this.u, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
       vertexShader: `uniform float uGlimmer; varying vec2 vP; varying float vFar; void main(){ vP=position.xy; vec4 m=viewMatrix*vec4(0.0,${f(GROUND + 0.17)},0.0,1.0); float z=-m.z, s=max(0.95,z*uGlimmer*26.0); vFar=smoothstep(0.95,3.0,s); m.xy+=position.xy*s; gl_Position=projectionMatrix*m; }`,
       fragmentShader: `uniform vec3 uHue,uHue2; uniform float uTime,uGrow,uRise; varying vec2 vP; varying float vFar; void main(){ vec2 p=vP; float d=length(p); if(d>1.0) discard; float beat=0.82+0.18*sin(uTime*1.5), gone=smoothstep(0.42,0.08,uGrow);
@@ -197,8 +210,12 @@ void main(){ gl_FragColor=vec4(soft(vUv)+grain(gl_FragCoord.xy)/600.0,1.0); gl_F
     return out.texture
   }
 
+  private full = { w: 2, h: 2, most: 1 }
+  private saving = false
   /** `most`: how many pixels of the planet may be worked out per frame. The tree in front of it always gets all of them. */
   resize(w: number, h: number, most: number) {
+    this.full = { w, h, most }; if (this.saving) most = Math.min(most, 1.8e6)
+    for (const t of this.far) t.setSize(Math.max(2, Math.round(w / 4)), Math.max(2, Math.round(h / 4)))
     this.mirror.setSize(Math.max(2, Math.round(w / 2)), Math.max(2, Math.round(h / 2)))
     const k = Math.min(1, Math.sqrt(most / (w * h))), x = Math.max(2, Math.round(w * k)), y = Math.max(2, Math.round(h * k))
     this.spots.setSize(x, y); this.view.setSize(x, y); this.u.uRes.value.set(x, y)
@@ -207,8 +224,13 @@ void main(){ gl_FragColor=vec4(soft(vUv)+grain(gl_FragCoord.xy)/600.0,1.0); gl_F
   /** How far this point is above the sea. */
   static above(p: THREE.Vector3) { return Math.hypot(p.x, p.y - SEA + RADIUS, p.z) - RADIUS }
 
-  update(time: number, cam: THREE.PerspectiveCamera, way: number) {
+  /** `soft`: how far the distance is out of focus, 0..1; `dist`: how far away the tree is. */
+  update(time: number, cam: THREE.PerspectiveCamera, way: number, soft: number, dist: number) {
     const u = this.u
+    // Nobody can see single pixels in what is out of focus. The change happens while the picture is already soft.
+    const saving = this.saving ? soft > 0.6 : soft > 0.75
+    if (saving !== this.saving) { this.saving = saving; this.resize(this.full.w, this.full.h, this.full.most) }
+    u.uSoft.value = soft; u.uZ.value.set(cam.near, cam.far, dist)
     u.uTime.value = time; u.uAlt.value = Planet.above(cam.position); u.uGlimmer.value = 2 * Math.tan(cam.fov * Math.PI / 360) / u.uRes.value.y; u.uWay.value = way
   }
   /** Draws the planet by itself. The scene then only has to lay it behind the tree. */
@@ -216,6 +238,7 @@ void main(){ gl_FragColor=vec4(soft(vUv)+grain(gl_FragCoord.xy)/600.0,1.0); gl_F
     const old = gl.getRenderTarget(), c = gl.getClearColor(new THREE.Color()), a = gl.getClearAlpha()
     gl.setClearColor(0, 0); gl.setRenderTarget(this.spots); gl.clear(); gl.render(this.relief, cam)
     gl.setRenderTarget(this.view); gl.render(this.light, cam)
+    if (this.u.uSoft.value > 0.001) for (const i of [0, 1]) { gl.setRenderTarget(this.far[i]); gl.render(this.lensed[i], cam) }
     gl.setRenderTarget(old); gl.setClearColor(c, a)
   }
   /** The tree upside down, as the water sees it. Only drawn while there is water to see it in. */
