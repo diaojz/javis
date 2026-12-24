@@ -1,4 +1,5 @@
 import type { HandLandmarker } from '@mediapipe/tasks-vision'
+import { open } from './device'
 import { Recognizer } from './gesture'
 import type { P, Reading } from './gesture'
 
@@ -27,8 +28,7 @@ export class Hands {
   cancel() { this.recognizer.cancel() }
 
   async start() {
-    try { this.cam = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: { ideal: 30, max: 30 }, facingMode: 'user' } }) }
-    catch { throw new Error('没有摄像头权限，请在浏览器地址栏左侧允许') }
+    this.cam = await open('video', { width: 640, height: 480, frameRate: { ideal: 30, max: 30 }, facingMode: 'user' })
     const mine = this.cam
     try {
       this.look ??= await this.inWorker().catch(e => { console.warn('手势模型改在页面线程运行：', e); return this.inPage() })

@@ -25,7 +25,10 @@ const app = document.getElementById('app')!
 const NONE: Stats = { chunks: 0, chars: 0, first: null, last: null, docs: 0, messages: 0, people: 0, kinds: {}, months: [], bytes: 0, people_top: [], inbox: '' }
 let sky: Stage
 try { sky = new Stage(document.getElementById('sky') as HTMLCanvasElement, document.getElementById('labels')!) }
-catch (e) { app.append(h('p', { class: 'fatal' }, '这个浏览器打不开 WebGL，全息界面无法显示。请开启硬件加速后重试。')); throw e }
+catch (e) {
+  app.append(h('main', { class: 'welcome' }, h('h1', {}, '全息界面无法显示'), h('p', {}, '这个浏览器打不开 WebGL。请在浏览器设置里开启硬件加速，再重试。'), h('button', { type: 'button', onclick: () => location.reload() }, '重试')))
+  throw e
+}
 if (import.meta.env.DEV) (window as unknown as { __sky: Stage }).__sky = sky
 sky.setParts(Object.entries(PANELS).map(([key, [name]]) => ({ key, name })))
 
@@ -471,6 +474,7 @@ async function ask(raw: string, live = false) {
     unheard = ''
   } catch (e) {
     speaker.stop()
+    if (status.textContent === '正在翻找记忆') status.remove()
     if (live && !full && my.signal.aborted) { asked.remove(); out.remove() }       // he goes on talking: asked again as one
     else out.append(h('p', { class: 'warn' }, (e as Error).name === 'AbortError' ? '已停止，这次回答没有存进对话记录' : (e as Error).message))
   }
@@ -555,6 +559,8 @@ addEventListener('drop', e => {
 
 document.body.classList.add('away')
 if (localStorage.getItem('form') === 'suit') void wear('suit').catch(oops); else void wear('tree')
+// Only a slow start says so; a normal one goes straight to the planet.
+setTimeout(() => { if (!app.childElementCount) app.append(h('p', { class: 'booting', role: 'status' }, '正在连接 JARVIS')) }, 700)
 boot().catch(e => {
   app.replaceChildren(h('main', { class: 'welcome' }, h('h1', {}, 'JARVIS 没有启动成功'), h('p', {}, e.message), h('button', { type: 'button', onclick: () => location.reload() }, '重试')))
 })

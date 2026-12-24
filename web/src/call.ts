@@ -1,4 +1,5 @@
 import { raw } from './api'
+import { open } from './device'
 import { Vad, wav } from './vad'
 
 const RATE = 16000
@@ -27,11 +28,8 @@ export class Call {
   get busy() { return this.vad.talking || this.waiting > 0 }
 
   async start() {
-    if (!navigator.mediaDevices) throw new Error('这个浏览器不能使用麦克风')
     const gen = ++this.gen
-    let mic: MediaStream
-    try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }) }
-    catch { throw new Error('没有麦克风权限，请在浏览器地址栏左侧允许') }
+    const mic = await open('audio', { echoCancellation: true, noiseSuppression: true, autoGainControl: true })
     const ctx = new AudioContext({ sampleRate: RATE })
     try {
       await ctx.audioWorklet.addModule('/mic-worklet.js')

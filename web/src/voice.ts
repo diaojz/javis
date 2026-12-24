@@ -1,4 +1,5 @@
 import { raw } from './api'
+import { open } from './device'
 import { pieces } from './pieces'
 
 let ctx: AudioContext | null = null
@@ -84,10 +85,7 @@ export interface Recording { stop(): void; ended: Promise<void>; text: Promise<s
 
 /** Record until stop() or until the speaker falls silent, then turn it into text. */
 export async function record(onlevel: (v: number) => void, autoStop = true): Promise<Recording> {
-  if (!navigator.mediaDevices) throw new Error('这个浏览器不能使用麦克风')
-  let mic: MediaStream
-  try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }) }
-  catch { throw new Error('没有麦克风权限，请在浏览器地址栏左侧允许') }
+  const mic = await open('audio', { echoCancellation: true, noiseSuppression: true })
   const c = audio()
   await c.resume()
   const src = c.createMediaStreamSource(mic), an = c.createAnalyser(), data = new Float32Array(an.fftSize)

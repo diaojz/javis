@@ -20,10 +20,10 @@ with tempfile.TemporaryDirectory(prefix="javis-demo-") as tmp:
         "system": {
             "personas": [p], "active": pid,
             "llm": {"ok": True, "models": [], "relay_models": [], "model": "体验版", "local": True, "fallback": False},
-            "speech": {"relay": False, "voices": []},
+            "speech": {"relay": False, "gemini": False, "voices": [], "people": {}},
             "settings": {"provider": "openai", "base_url": "https://api.openai.com/v1", "model": "", "api_key": False,
                          "local_url": "http://127.0.0.1:11434", "local_model": "", "speech": "local", "speech_url": "", "speech_key": False,
-                         "speech_voice": "", "voice": "", "speech_rate": 210, "caption_media": False, "active": pid}},
+                         "speech_voice": "", "speaker": "", "voice": "", "speech_rate": 210, "caption_media": False, "active": pid}},
         "stats": app.stats(pid) | {"inbox": "安装后可用"},
         "people": app.people(pid), "atlas": app.get_atlas(pid), "interview": app.interview(pid),
         "memories": [got[i] for i in ids],

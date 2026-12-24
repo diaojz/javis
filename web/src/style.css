@@ -205,12 +205,12 @@ dialog::backdrop { background: hsl(var(--hue) 40% 3% / .6); }
 #toasts { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; z-index: 20; pointer-events: none; }
 .toast { padding: 8px 16px; border-radius: 10px; background: hsl(var(--hue) 25% 15%); border: 1px solid var(--line); max-width: min(520px, 90vw); overflow-wrap: anywhere; }
 .toast.bad { color: var(--bad); }
-.welcome { position: relative; isolation: isolate; max-width: 480px; height: 100%; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 18px; overflow-y: auto; }
+.welcome { position: relative; z-index: 2; isolation: isolate; max-width: 480px; height: 100%; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 18px; overflow-y: auto; }
 .welcome::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse 460px 420px at 50% 50%, rgb(2 8 14 / .82) 35%, transparent 100%); }
 .welcome h1 { font-size: 34px; line-height: 1.25; text-wrap: balance; }
 .welcome form { display: flex; flex-direction: column; gap: 12px; }
 .welcome .row { flex-wrap: wrap; }
-.fatal { padding: 40px; }
+.booting { position: fixed; left: 0; right: 0; bottom: max(64px, env(safe-area-inset-bottom)); z-index: 3; text-align: center; text-shadow: 0 0 14px rgb(1 4 8 / .9); }
 
 /* ---- overlays */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
@@ -313,4 +313,5 @@ dialog.holo::before { content: ''; position: absolute; left: 0; right: 0; top: 0
   .demo-note { bottom: auto; top: 164px; left: 12px; transform: none; }
   .cam { left: auto; right: 14px; bottom: 52%; transform: none; width: 120px; }
 }
+@media (pointer: coarse) { .talk button:not(.cite), .talk-tab { min-height: 38px; min-width: 44px; } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
