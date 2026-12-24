@@ -14,6 +14,7 @@ import type { Form, Voice } from './tree'
 import type { Face, Look } from './face'
 import type { Cue, Tune } from './sfx'
 import type { Being } from './being'
+import { Shadows } from './light'
 import { Planet, RADIUS, SEA } from './planet'
 import { flight, LAND, Voyage } from './voyage'
 
@@ -47,6 +48,7 @@ export class Stage {
   private composer: EffectComposer
   private bloom: UnrealBloomPass
   private glow = new Spring(0, 2)
+  private shadows: Shadows
   private yaw = 0; private pitch = PITCH; private vYaw = 0; private vPitch = 0
   private goYaw = 0; private goPitch = PITCH
   private mYaw = new Spring(0, 7); private mPitch = new Spring(0, 7); private vm = { x: 0, y: 0 }
@@ -89,6 +91,9 @@ export class Stage {
     this.pace = new Pace(this.gl.getContext() as WebGL2RenderingContext, localStorage.getItem('quality') === 'even' ? 'even' : 'max')
     this.pace.onlevel = () => { this.glow.to = LEVELS[this.pace.level].bloom; this.resize() }
     this.planet = new Planet(this.gl, this.tree.u)
+    this.shadows = new Shadows(this.tree.u)
+    const load = (file: string, colour: boolean) => { const t = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}scene/${file}`, () => this.pace.poke()); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (colour) t.colorSpace = THREE.SRGBColorSpace; return t }
+    this.tree.u.uBark.value = load('bark.webp', true); this.tree.u.uRelief.value = load('bark-relief.jpg', false); this.tree.u.uSoil.value = load('soil.webp', true); this.tree.u.uSoilN.value = load('soil-relief.jpg', false)
     this.scene.add(this.planet.group, this.tree.group)
     this.ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uA: { value: 0 }, uC: this.tree.u.uHue },
       vertexShader: 'varying vec2 vUv; void main(){ vUv=uv*2.0-1.0; vec4 m=modelViewMatrix*vec4(0.0,0.0,0.0,1.0); m.xy+=position.xy*0.034*-m.z*0.62; gl_Position=projectionMatrix*m; }',
@@ -97,7 +102,7 @@ export class Stage {
     this.scene.add(this.ring)
     const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: LEVELS[this.pace.level].samples })
     this.composer = new EffectComposer(this.gl, target)
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0, 0.7, 0.5)
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0, 0.55, 0.85)
     this.glow.jump(LEVELS[this.pace.level].bloom)
     this.composer.addPass(new RenderPass(this.scene, this.cam)); this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass())
     addEventListener('resize', () => this.resize())
@@ -350,7 +355,7 @@ export class Stage {
     for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) if (t.samples !== lv.samples) { t.samples = lv.samples; t.dispose() }
     this.composer.setPixelRatio(dpr); this.composer.setSize(w, h)
     this.bloom.setSize(w * dpr * 0.6, h * dpr * 0.6)          // a soft glow does not need every pixel
-    this.tree.setDensity(lv.density); this.pace.poke()
+    this.shadows.set(lv.shadow, lv.shadow > 1024 ? 1 : 2); this.tree.setDensity(lv.density); this.pace.poke()
     this.cam.aspect = w / h
     // Step back until the scene fits the space that the panels leave free.
     this.fit.to = Math.max(1, h * 0.8 / Math.max(180, Math.min((w - left - right) * 0.80, h - bottom - top)))
@@ -425,6 +430,7 @@ export class Stage {
     this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
     this.planet.u.uRise.value = this.rise
     this.pace.begin()
+    if (this.tree.casts && this.tree.group.visible) this.shadows.draw(this.gl, this.tree.casts, this.cam.position)
     this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, grown) - 0.3) / 0.65), d)
     this.planet.draw(this.gl, this.cam)
     // On the way to its face the figure sinks and grows; its reflection would stand beside the head, so it goes out first.

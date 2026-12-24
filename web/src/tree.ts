@@ -27,6 +27,7 @@ export class Tree {
     uWave: { value: new THREE.Vector4(0, 0, 0, 99) }, uWaveA: { value: 0 }, uView: { value: new THREE.Vector2(1, 1) },
     uPulse: { value: 0 }, uTime: { value: 0 }, uDist: { value: 7 }, uFade: { value: 1 }, uFocus: { value: 0 }, uCrowd: { value: 1 }, uArrive: { value: 1 }, uQuery: { value: 2 },
     uGrow: { value: 0 }, uApart: { value: 0 }, uOpen: { value: 0 }, uGlow: { value: 1 }, uPx: { value: 1 }, uScale: { value: 1 }, uSpin: { value: 0 }, uMany: { value: 1 }, uSize: { value: 1 }, uForm: { value: 0 },
+    uKey: { value: null as THREE.Texture | null }, uKeyM: { value: new THREE.Matrix4() }, uTop: { value: null as THREE.Texture | null }, uTopM: { value: new THREE.Matrix4() }, uSeer: { value: new THREE.Vector3() }, uBark: { value: null as THREE.Texture | null }, uSoil: { value: null as THREE.Texture | null }, uSoilN: { value: null as THREE.Texture | null }, uRelief: { value: null as THREE.Texture | null },
     uPath: { value: null as THREE.DataTexture | null }, uRoute: { value: null as THREE.DataTexture | null }, uHot: { value: new Float32Array(HOTS) }, uBloom: { value: new THREE.Vector4() }, uPick: { value: -1 }, uPickA: { value: 0 },
   }
   readonly bonds = new Bonds(this.u)
@@ -134,7 +135,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     const when = a.points.map(p => p[6]).filter((t): t is number => t != null), first = Math.min(...when), span = Math.max(1, Math.max(...when) - first)
     a.points.forEach((p, i) => {
       const age = p[6] == null ? 0.5 : (p[6] - first) / span
-      c.setHSL(((tone(hue, K, clamp(p[5], 0, K - 1)) + (hash(i) - 0.5) * 10 + 720) % 360) / 360, 0.60 + 0.16 * age, 0.20 + 0.34 * age ** 1.6); tint.set([c.r, c.g, c.b], i * 3); arm[i] = Math.min(arms - 1, Number(p[7] ?? 0))
+      c.setHSL(((tone(hue, K, clamp(p[5], 0, K - 1)) + (hash(i) - 0.5) * 10 + 720) % 360) / 360, 0.62 + 0.10 * age, 0.17 + 0.19 * age ** 1.6); tint.set([c.r, c.g, c.b], i * 3); arm[i] = Math.min(arms - 1, Number(p[7] ?? 0))
     })
     this.ginkgo = new Ginkgo(this.host, a, at, share, { p4: this.p4, isle: this.isle, limb: this.limb, seeds: this.seeds, tint, hot: this.hot, arm })
     if (n) this.buildLinks(tint)
@@ -358,6 +359,8 @@ void main(){ vP=vec2(position.x*2.0,position.y); vec4 base=instanceMatrix*vec4(0
 
   // ---------------------------------------------------------------- behaviour
   /** How much of the decoration is drawn, 0..1. */
+  /** What throws a shadow. */
+  get casts() { return this.ginkgo?.casts }
   setDensity(v: number) { this.density = v; for (const s of this.ginkgo?.spare ?? []) s.geo.instanceCount = Math.round(s.all * v) }
   /** The memory being touched: it turns towards you and its neighbours step back. */
   hold(i: number) { if (i >= 0) this.u.uPick.value = i; this.picked.to = i >= 0 ? 1 : 0 }

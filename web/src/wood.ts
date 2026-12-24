@@ -85,7 +85,7 @@ export function cords(at: Pad[], shares: number[], arms: number): Cord[] {
   })
 }
 
-export interface Body { position: Float32Array; normal: Float32Array; /** nearest point on the cord's own line */ core: Float32Array; /** way, depth of the seam 0..1, length along the cord, number of the cord */ info: Float32Array; index: Uint32Array }
+export interface Body { position: Float32Array; normal: Float32Array; /** nearest point on the cord's own line */ core: Float32Array; /** way, depth of the seam 0..1, length along the cord, number of the cord */ info: Float32Array; /** the way the grain runs, and how far along it, in scene units */ grain: Float32Array; /** a direction across the grain that turns as little as it can */ across: Float32Array; index: Uint32Array }
 
 /** Melt the cords into one piece of wood. Where two of them touch they flow into each other, and how much they do is kept as the seam:
  *  that is where light comes through. A distance field on a grid, then one vertex per cell that the surface passes ("surface nets"). */
@@ -113,6 +113,11 @@ export function melt(cs: Cord[], cell = 0.029, soft = 0.020): Body {
   })
   const F = new Float32Array(all)
   for (let k = 0; k < all; k++) F[k] = sum[k] > 0 ? -Math.log(sum[k]) * soft : pad
+  const frames = cs.map(c => {
+    const e = V(0.31, 0, 0.95), out: { t: Vector3; e: Vector3; l: number }[] = []; let l = 0
+    c.p.forEach((p, i) => { const a = c.p[Math.max(0, i - 1)], b = c.p[Math.min(c.p.length - 1, i + 1)], t = b.clone().sub(a).normalize(); if (i) l += p.distanceTo(c.p[i - 1]); e.addScaledVector(t, -e.dot(t)); if (e.lengthSq() < 1e-4) e.set(t.y, t.z, t.x).addScaledVector(t, -(t.y * t.x + t.z * t.y + t.x * t.z)); e.normalize(); out.push({ t, e: e.clone(), l }) })
+    return out
+  }), grain: number[] = [], across: number[] = []
   const pos: number[] = [], nor: number[] = [], core: number[] = [], info: number[] = [], ix: number[] = [], cellOf = new Int32Array(all).fill(-1), step = [1, sy, sz]
   const corner = [0, 1, sy, sy + 1, sz, sz + 1, sz + sy, sz + sy + 1], edges: [number, number][] = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]
   const mix8 = (f: (k: number) => number, k: number, u: number, v: number, w: number) => { let s = 0; for (let i = 0; i < 8; i++) s += f(k + corner[i]) * (i & 1 ? u : 1 - u) * (i & 2 ? v : 1 - v) * (i & 4 ? w : 1 - w); return s }
@@ -135,6 +140,7 @@ export function melt(cs: Cord[], cell = 0.029, soft = 0.020): Body {
     cellOf[k] = pos.length / 3
     pos.push(lo.x + (x + u) * cell, lo.y + (y + v) * cell, lo.z + (z + w) * cell); nor.push(g[0] / l, g[1] / l, g[2] / l); core.push(q.x, q.y, q.z)
     info.push(c.w[i] + (c.w[i + 1] - c.w[i]) * f, clamp(mix8(i => Math.min(near[i], pad), k, u, v, w) / (soft * 0.75)), s / c.p.length, own[best])
+    const fr = frames[own[best]], fa0 = fr[i], fb0 = fr[i + 1]; grain.push(fa0.t.x + (fb0.t.x - fa0.t.x) * f, fa0.t.y + (fb0.t.y - fa0.t.y) * f, fa0.t.z + (fb0.t.z - fa0.t.z) * f, fa0.l + (fb0.l - fa0.l) * f); across.push(fa0.e.x + (fb0.e.x - fa0.e.x) * f, fa0.e.y + (fb0.e.y - fa0.e.y) * f, fa0.e.z + (fb0.e.z - fa0.e.z) * f)
   }
   for (let z = 1; z < Z - 2; z++) for (let y = 1; y < Y - 2; y++) for (let x = 1; x < X - 2; x++) {
     const k = x + y * sy + z * sz, inside = F[k] < 0
@@ -145,7 +151,7 @@ export function melt(cs: Cord[], cell = 0.029, soft = 0.020): Body {
       if (inside) ix.push(a, b, c, a, c, d); else ix.push(a, c, b, a, d, c)
     }
   }
-  return { position: new Float32Array(pos), normal: new Float32Array(nor), core: new Float32Array(core), info: new Float32Array(info), index: new Uint32Array(ix) }
+  return { position: new Float32Array(pos), normal: new Float32Array(nor), core: new Float32Array(core), info: new Float32Array(info), grain: new Float32Array(grain), across: new Float32Array(across), index: new Uint32Array(ix) }
 }
 
 /** Inside one cloud: from the end of the limb the wood forks until no twig has more than `few` leaves. Fills `owner` with the twig each leaf grows from.
@@ -231,8 +237,6 @@ export function bezier(p: Twig['p'], t: number) { const u = 1 - t; return V().ad
 
 /** Topics differ a little in colour, in degrees, never so much that the tree falls apart. */
 export const lean = (K: number, k: number) => K > 1 ? -26 + 60 * (((k * 5) % K) / (K - 1)) : 0
-/** The colour of a topic's leaves in degrees. It keeps away from coral (hue 11), which says "found" and nothing else. */
-export const tone = (hue: number, K: number, k: number) => {
-  const h = 11 + (((hue - 11 + 540) % 360 + 360) % 360 - 180), lo = h >= 11 ? Math.max(h - 26, 37) : Math.min(h - 26, -45), hi = h >= 11 ? Math.max(h + 34, 67) : Math.min(h + 34, -15)
-  return lo + (hi - lo) * (lean(K, k) + 26) / 60
-}
+/** The colour of a topic's leaves in degrees: what a real ginkgo wears between summer and autumn, greener for a cool person, more golden for a warm one.
+ *  It keeps away from coral (hue 11), which says "found" and nothing else. */
+export const tone = (hue: number, K: number, k: number) => 58 + 18 * (0.5 - 0.5 * Math.cos((hue - 45) / 180 * Math.PI)) - 12 + 38 * (lean(K, k) + 26) / 60

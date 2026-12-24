@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SHADE } from './light'
 import { f, GROUND } from './glsl'
 
 /** 澜栖: the world the tree stands on. Everything here is made up: a sea world with wine-dark forests and a thin ring.
@@ -165,7 +166,7 @@ export class Planet {
 void main(){ float h=texelFetch(uHigh,ivec2(gl_VertexID%${AROUND},gl_VertexID/${AROUND}),0).x; vec3 n=normalize(position+vec3(0.0,R,0.0)); vQ=position; gl_Position=projectionMatrix*viewMatrix*vec4(position+vec3(0.0,${f(SEA)},0.0)+n*max(h,0.0),1.0); }`,
       fragmentShader: 'varying vec3 vQ; void main(){ gl_FragColor=vec4(vQ,max(length(dFdx(vQ)),length(dFdy(vQ)))*0.75+1e-4); }' }))
     const all = new THREE.PlaneGeometry(2, 2), full = (fragmentShader: string) => new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: this.u, depthTest: false, depthWrite: false, vertexShader: RAY, fragmentShader }))
-    const sky = full(`${LAND}${AIR} uniform highp sampler2D uSpots; varying vec3 vD; void main(){ if(texelFetch(uSpots,ivec2(gl_FragCoord.xy),0).w>0.0) discard; vec3 d=normalize(vD); gl_FragColor=vec4(heaven(cameraPosition,d,18,uGlimmer,true)*uSky,1.0); }`)
+    const sky = full(`${LAND}${AIR}${SHADE} uniform float uGrow,uFocus; ${MIST} uniform highp sampler2D uSpots; varying vec3 vD; void main(){ if(texelFetch(uSpots,ivec2(gl_FragCoord.xy),0).w>0.0) discard; vec3 d=normalize(vD); gl_FragColor=vec4((heaven(cameraPosition,d,18,uGlimmer,true)+mist(d,1e4))*uSky,1.0); }`)
     const lit = full(GROUND_)
     // A round aperture: points on a spiral, evenly spread over the disc, so that lights become discs and not smears. A second small pass closes the gaps.
     const lens = (from: THREE.Texture, body: string) => new THREE.Mesh(all, new THREE.ShaderMaterial({ uniforms: { uFrom: { value: from }, uSoft: this.u.uSoft }, depthTest: false, depthWrite: false, vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }', fragmentShader: `uniform sampler2D uFrom; uniform float uSoft; varying vec2 vUv; void main(){ vec2 e=1.0/vec2(textureSize(uFrom,0)); vec3 c=vec3(0.0); ${body} gl_FragColor=vec4(c,1.0); }` }))
@@ -269,8 +270,12 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
 /** A picture-filling quad that knows the direction of every pixel. */
 const RAY = 'varying vec3 vD; void main(){ vD=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.0); gl_Position=vec4(position.xy,0.0,1.0); }'
 
-const GROUND_ = /* glsl */`${LAND}${AIR}
-uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWet,uWay,uFocus,uForm; uniform vec3 uLamp; uniform sampler2D uMirror; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
+/** A clear night by the water: thin mist over the far shore, brighter under the moon. The same for land and sky, so that no line is left between them. */
+const MIST = /* glsl */`
+vec3 mist(vec3 d, float far){ vec2 k=normalize(KEY.xz), e=normalize(d.xz+1e-5); float side=0.5+0.5*dot(-k,e); return vec3(0.030,0.046,0.070)*(0.55+1.1*side*side)*(1.0-exp(-far/55.0))*exp(-max(d.y,0.0)*5.5)*smoothstep(0.5,1.0,uGrow)*smoothstep(60.0,15.0,uAlt)*(1.0-0.55*uFocus); }`
+const GROUND_ = /* glsl */`${LAND}${AIR}${SHADE}
+uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWet,uWay,uFocus,uForm; uniform vec3 uLamp; uniform sampler2D uMirror,uSoil,uSoilN; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
+${MIST}
 /** Threads of light in the ground. All of them lead to one place. */
 float threads(vec3 q, float foot, float r){ float s=0.0, lam=170.0, a=1.0; vec3 p=q+(vec3(ns(q/60.0),ns(q/60.0+7.0),ns(q/60.0+13.0))-0.5)*46.0;
   for(int i=0;i<5;i++){ float seen=smoothstep(2.0,7.0,lam/foot); if(seen<=0.0) break; float n=abs(ns(p/lam+float(i)*4.3)-0.5), wide=max(0.012,foot/lam*1.1); s+=a*seen*exp(-n*n/(wide*wide))*min(1.0,0.012/wide*1.6)*(0.5+0.5*pow(0.5+0.5*sin(r/lam*5.0+uTime*0.5+float(i)),3.0)); a*=0.72; lam*=0.36; p=TURN*p; }
@@ -284,14 +289,17 @@ void main(){
   float cover=uAlt>HC*0.5?smoothstep(0.47,0.68,weather(vQ+(SUN-n*mu)*22.0,foot*2.0,6))*smoothstep(HC*0.5,HC*2.0,uAlt):0.0; sun*=1.0-0.75*cover;
   vec3 lamp=vec3(0.0,0.35,0.0)-vW; float ld=length(lamp); float shine=uGlow*smoothstep(0.2,0.9,uGrow)*0.55+uRise*0.10*smoothstep(0.4,0.0,uGrow);
   float wet=smoothstep(foot*0.02+0.012,-foot*0.02-0.012,h); vec3 col=vec3(0.0);
+  float lit=r<4.6&&uForm<0.5?moonlit(vW,0.07,0.02):1.0; vec3 moon=vec3(0.62,0.80,1.0)*0.85*smoothstep(0.3,1.0,uGrow)*smoothstep(400.0,60.0,r)*(1.0-0.5*uFocus);
   float web=threads(vQ,foot,r), night=smoothstep(0.10,-0.16,mu);
   if(wet<1.0){
     float high=clamp(h/17.0,0.0,1.0), steep=1.0-dot(N,n), mix1=ns(vQ/37.0), mix2=foot<8.0?ns(vQ/3.1):0.5;
     vec3 wood=mix(vec3(0.085,0.030,0.062),vec3(0.135,0.066,0.050),mix1), dry=mix(vec3(0.27,0.17,0.115),vec3(0.20,0.125,0.12),mix2), stone=mix(vec3(0.21,0.195,0.21),vec3(0.36,0.34,0.36),mix2);
     vec3 c=mix(wood,dry,smoothstep(0.42,0.74,ns(vQ/240.0+4.0)+0.25*(mix1-0.5))); c*=0.75+0.5*mix2; c=mix(c,stone,smoothstep(0.35,0.72,high+steep*0.9)); c=mix(vec3(0.42,0.34,0.27),c,smoothstep(0.10,0.55,h+0.15*(mix2-0.5))); c=mix(c,vec3(0.72,0.70,0.76),smoothstep(0.62,0.80,high-steep*0.6));
-    c=mix(c,vec3(0.030,0.030,0.036),smoothstep(12.0,6.0,r));
+    float near=smoothstep(15.0,6.5,r); if(near>0.0){ // The shore under the tree: photographed moss and fallen leaves, turned and mixed at two sizes so that no pattern repeats.
+      vec2 q=vQ.xz, q2=mat2(0.80,0.60,-0.60,0.80)*q*0.61+0.37; float k=smoothstep(0.38,0.62,ns(vQ/1.3+8.0)); vec3 s1=mix(texture2D(uSoil,q*0.55).rgb,texture2D(uSoil,q2*0.55).rgb,k), sn=mix(texture2D(uSoilN,q*0.55).xyz,texture2D(uSoilN,q2*0.55).xyz,k)*2.0-1.0;
+      float damp=smoothstep(0.35,0.70,ns(vQ/1.7+3.0)); c=mix(c,s1*mix(vec3(0.62,0.60,0.52),vec3(0.26,0.27,0.25),damp),near); N=normalize(N+vec3(sn.x,0.0,-sn.y)*1.1*near); }
     float s=max(0.0,dot(N,SUN)); col=c*(sun*s*0.32+sky*(0.55+0.45*dot(N,n)));
-    col+=c*mix(uLamp,uHue,uForm)*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
+    col+=c*moon*mix(1.0,4.2,near)*(0.09+0.91*max(0.0,dot(N,KEY))*lit); col+=c*mix(uLamp,uHue,uForm)*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
     float grows=smoothstep(0.0,0.6,h)*smoothstep(0.75,0.35,high); col+=mix(uHue,uHue2,mix1)*web*grows*night*(0.055+0.30*exp(-r/330.0))*smoothstep(5.0,40.0,r)*(1.0-0.6*uFocus);
     // Where 守汐 hangs over the shore the tide has just left: a film of water on the sand, whole underneath, in patches further out.
     if(uWet*uMirrorA>0.0&&r<8.0){ vec4 a=nd(vQ*1.1+5.0), b=nd(vQ*4.3+vec3(uTime*0.10,0.0,uTime*0.07)); float film=uWet*uMirrorA*smoothstep(7.5,2.5,r+(a.x-0.5)*3.0);
@@ -310,7 +318,7 @@ void main(){
     vec3 sea=body*(sun*max(0.0,mu)*0.28+sky*0.8);
     // Sunlight on a rough sea.
     float ro=mix(0.10,0.26,smoothstep(0.0,60.0,foot)); vec3 hv=normalize(SUN-d); float nh=max(0.0,dot(n,hv)), a2=ro*ro*ro*ro, dd=nh*nh*(a2-1.0)+1.0; sea+=sun*(0.02+0.98*pow(1.0-max(0.0,dot(hv,-d)),5.0))*a2/(3.1416*dd*dd)*0.25*smoothstep(-0.03,0.05,mu)/max(0.12,dot(n,-d));
-    sea=mix(sea,back,F);
+    sea=mix(sea,back,F); sea+=body*moon*0.55*(0.25+0.75*lit)+moon*lit*F*pow(max(0.0,dot(W,normalize(KEY-d))),420.0)*9.0;
     if(uMirrorA>0.0){ vec2 uv=gl_FragCoord.xy/uRes, off=(W-n).xz; uv.x=1.0-uv.x; vec2 sh=vec2(off.x*0.55,-abs(off.y)*0.9-off.y*0.4)*min(1.0,9.0/far); float lod=clamp(blur*18.0,0.0,4.0); vec3 m=textureLod(uMirror,uv+sh,lod).rgb*0.5+textureLod(uMirror,uv+sh*1.9,lod+1.0).rgb*0.5; sea+=m*clamp(F*1.5+mix(0.50,0.10,uForm),0.0,0.85)*smoothstep(90.0,30.0,r)*uMirrorA; }
     sea+=mix(uLamp,uHue,uForm)*shine*0.10*exp(-r*0.16)*exp(min(h,0.0)*0.5);
     // Life in the shallows, brighter where the water moves.
@@ -320,7 +328,7 @@ void main(){
   // From above, the place itself: slow rings of light that run out over sea and land.
   float reach=max(16.0,uAlt*0.10), w=r/reach, beat=fract(uTime*0.16); col+=mix(uHue,vec3(1.0),0.25)*uRise*smoothstep(18.0,70.0,uAlt)*(1.0-uGrow)*exp(-pow((w-beat*1.6)*14.0,2.0))*(1.0-beat)*(1.0-beat)*0.16;
   if(uAlt>HC*0.6){ vec4 c=clouds(eye,d,far+HC); if(uAlt<HC) c.a=0.0; col=mix(col,c.rgb,c.a); }
-  vec3 t, a=air(eye,d,far,14,t); col=col*t+a+airglow(eye,d,far);
+  vec3 t, a=air(eye,d,far,14,t); col=col*t+a+airglow(eye,d,far); vec3 mi=mist(d,far); col=col*(1.0-0.75*(1.0-exp(-far/55.0))*smoothstep(0.5,1.0,uGrow)*smoothstep(60.0,15.0,uAlt))+mi;
   vec4 q=ring(eye,d,far); col=mix(col,q.rgb,q.a);
   gl_FragColor=vec4(max(vec3(0.0),col)*uSky,1.0);
 }`

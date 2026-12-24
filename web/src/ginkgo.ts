@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Atlas } from './api'
 import { f, FLAT, GROUND, HEART } from './glsl'
+import { SHADE, SKY } from './light'
 import { clamp, hash } from './spring'
 import { bezier, cords, dome, FOOT, fork, melt, pads, rim, route, tone } from './wood'
 import type { Body, Cord, Pad, Twig } from './wood'
@@ -36,14 +37,21 @@ export function stand(a: Atlas) {
 }
 
 /** Light on anything that grows here: the lamp in the trunk, the last of the evening from behind, the sky. */
-const LIGHT = /* glsl */`
+const LIGHT = /* glsl */`${SHADE}
+const vec3 MOON=vec3(1.0,0.97,0.92)*1.55;
 uniform vec3 uHue,uHue2,uCoral,uDeep,uLamp; uniform float uTime,uFocus,uQuery,uGlow,uGrow,uFade,uSpin,uOpen,uPulse;
-const vec3 EVE=normalize(vec3(-0.42,0.42,-0.80)), SKYC=vec3(0.36,0.52,0.80);
+const vec3 EVE=normalize(vec3(-0.42,0.42,-0.80)), SKYC=vec3(0.34,0.46,0.66);
 float h1(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float n3(vec3 x){ vec3 i=floor(x), w=fract(x); w=w*w*(3.0-2.0*w); return mix(mix(mix(h1(i),h1(i+vec3(1,0,0)),w.x),mix(h1(i+vec3(0,1,0)),h1(i+vec3(1,1,0)),w.x),w.y),mix(mix(h1(i+vec3(0,0,1)),h1(i+vec3(1,0,1)),w.x),mix(h1(i+vec3(0,1,1)),h1(i+vec3(1,1,1)),w.x),w.y),w.z); }
 float dim(){ return mix(1.0,0.60,uFocus); }`
 const SOLID: Partial<THREE.ShaderMaterialParameters> = { transparent: false, depthWrite: true, blending: THREE.NoBlending, side: THREE.DoubleSide }
 
+/** A thin leaf: lit from the front, glowing when lit from behind, a little waxy. */
+const LEAF = /* glsl */`
+vec3 leaf(vec3 col, vec3 N, vec3 V, float open, float sun, vec3 L, float d, float gloss){ float nl=dot(N,KEY), nv=dot(N,V), through=max(0.0,-nl); col*=0.62; vec3 T=col*col*vec3(4.2,3.6,1.0)+col*0.16;
+    vec3 c=col*(SKYC*(0.10+1.15*open*open*(0.6+0.4*N.y))+MOON*max(0.0,nl)*sun)+T*MOON*through*sun*0.80*(0.7+0.6*max(0.0,dot(-V,KEY)))+T*vec3(1.0,0.80,0.62)*0.22*open*max(0.0,-dot(N,EVE));
+    c+=MOON*pow(max(0.0,dot(N,normalize(KEY+V))),34.0)*0.11*sun*gloss*step(0.0,nl)+SKYC*pow(1.0-abs(nv),4.0)*0.10*open;
+    vec3 l=L/d; float w=dot(N,l); return c+uLamp*uGlow*dim()*(col*max(0.0,w)+T*max(0.0,-w)*0.8+col*0.15)*1.1/(0.35+d*d); }`
 /** A ginkgo leaf: a fan with a notch. Points are leaf coordinates: x sideways -1..1, y from the foot 0 to the edge 1, z curl. */
 function fan(cols: number[], rows: number[]) {
   const v: number[] = [], uv: number[] = [], ix: number[] = [], W = cols.length
@@ -66,6 +74,12 @@ mat3 pose(vec3 along, vec3 face){ vec3 z=normalize(face), y=normalize(along-z*do
  *  Small dark leaves and those that fall are decoration: never pickable. */
 export class Ginkgo {
   /** Decoration that thins out when the machine is busy. */
+  /** The same shapes once more, only as deep as they are, for the shadows. */
+  readonly casts = new THREE.Scene()
+  private cast(of: THREE.Mesh) {
+    const m = of.material as THREE.ShaderMaterial, c = new THREE.Mesh(of.geometry, new THREE.ShaderMaterial({ uniforms: this.h.u, defines: { CAST: 1 }, side: THREE.DoubleSide, colorWrite: false, vertexShader: '#define cameraPosition uSeer\nuniform vec3 uSeer;\n' + m.vertexShader, fragmentShader: 'varying float vLive; void main(){ if(vLive<0.04) discard; gl_FragColor=vec4(1.0); }' }))
+    c.frustumCulled = false; this.casts.add(c)
+  }
   readonly spare: { geo: THREE.InstancedBufferGeometry; all: number }[] = []
   private cs: Cord[]; private body: Body
   private twigs: Twig[] = []
@@ -98,52 +112,66 @@ export class Ginkgo {
   private buildWood() {
     const b = this.body, g = new THREE.BufferGeometry(), set = (k: string, a: Float32Array, w: number) => { const x = new THREE.BufferAttribute(a, w); g.setAttribute(k, x); return x }
     set('position', b.position, 3); set('normal', b.normal, 3); set('core', b.core, 3); set('info', b.info, 4); this.heat = set('heat', new Float32Array(b.info.length / 4), 1); g.setIndex(new THREE.BufferAttribute(b.index, 1))
-    this.h.put(new THREE.Mesh(g, this.h.material(`attribute vec3 core; attribute vec4 info; attribute float heat; varying vec3 vP,vN,vR; varying vec4 vI; varying float vHeat,vZ,vWave,vTip,vLive;
+    set('grain', b.grain, 4); set('across', b.across, 3)
+    this.cast(this.h.put(new THREE.Mesh(g, this.h.material(`${SKY} attribute vec3 core,across; attribute vec4 info,grain; attribute float heat; varying vec3 vP,vN,vO,vE; varying vec4 vI,vG; varying float vHeat,vZ,vWave,vTip,vLive,vSky;
 void main(){ float g=info.x<0.2?(0.2-info.x)*1.6:(info.x-0.2)*1.1, live=smoothstep(g,g+0.13,uGrow); vec3 p=bend(mix(core,position,live)); vec4 m=modelViewMatrix*vec4(p,1.0);
-  gl_Position=projectionMatrix*m; vLive=live; vP=p; vN=normal; vR=(position-core)/max(length(position-core),1e-3); vI=info; vHeat=heat; vZ=haze(-m.z); vWave=wave(p); vTip=(1.0-live)*step(uGrow,0.999); }`,
-      `${LIGHT} varying vec3 vP,vN,vR; varying vec4 vI; varying float vHeat,vZ,vWave,vTip,vLive;
-float bark(vec3 q,float a,float c){ float x=1.0-abs(2.0*n3(q)-1.0), y=1.0-abs(2.0*n3(q*vec3(2.3)+7.0)-1.0); return mix(0.5,x*x,a)*0.66+mix(0.5,y,c)*0.34; }
-void main(){ if(vLive<0.04) discard; vec3 V=normalize(cameraPosition-vP), q=vR*2.5+vec3(vI.z*17.0,vI.z*12.0,vI.w*1.7), N=normalize(vN);
-  // Bark: ridges that follow each cord, and a finer grain. Each fades out before it gets smaller than a pixel can show.
-  vec3 qx=dFdx(q), qy=dFdy(q); float step1=max(length(qx),length(qy)), a1=smoothstep(0.60,0.18,step1), a2=smoothstep(0.60,0.18,step1*2.3), b=bark(q,a1,a2), bx=bark(q+qx,a1,a2)-b, by=bark(q+qy,a1,a2)-b;
-  vec3 dx=dFdx(vP), dy=dFdy(vP), r1=cross(dy,N), r2=cross(N,dx); float det=dot(dx,r1); vec3 gr=sign(det)*(bx*r1+by*r2)*0.020; N=normalize(abs(det)*N-gr);
-  vec3 L=vec3(0.0,${f(HEART)},0.0)-vP; float d=length(L), seam=smoothstep(0.10,0.75,vI.y), up=smoothstep(${f(FOOT)},0.70,vI.x), inside=max(0.0,dot(N,L/max(d,1e-3)));
-  vec3 wood=mix(vec3(0.050,0.034,0.030),vec3(0.205,0.150,0.120),b*b)*mix(vec3(1.0),uHue+0.35,0.22);
-  float rim=pow(1.0-max(0.0,dot(N,V)),2.5), eve=max(0.0,dot(N,EVE)*0.75+0.25), sky=N.y*0.5+0.5;
-  vec3 c=wood*(SKYC*(0.07+0.36*sky*sky)+vec3(0.80,0.86,1.0)*max(0.0,dot(N,normalize(vec3(-0.55,0.55,0.62))))*0.42+vec3(1.0,0.78,0.66)*eve*0.62)*mix(1.0,0.28,seam);
-  c+=mix(SKYC,uHue,0.35)*rim*(0.03+0.16*eve);
+  gl_Position=projectionMatrix*m; vLive=live; vP=p; vN=normal; vO=position-core; vE=across; vG=grain; vI=info; vHeat=heat; vZ=haze(-m.z); vWave=wave(p); vTip=(1.0-live)*step(uGrow,0.999);
+#ifndef CAST
+  vSky=sky(p+normal*0.05);
+#endif
+}`,
+      `${LIGHT} uniform sampler2D uBark,uRelief; varying vec3 vP,vN,vO,vE; varying vec4 vI,vG; varying float vHeat,vZ,vWave,vTip,vLive,vSky;
+void main(){ if(vLive<0.04) discard; vec3 V=normalize(cameraPosition-vP), Ng=normalize(vN), T=normalize(vG.xyz), E=normalize(vE-T*dot(vE,T)), F=cross(T,E);
+  // Photographed bark, laid along the grain of every cord from two sides.
+  float a=abs(dot(Ng,F)), b=abs(dot(Ng,E)); a*=a*a; b*=b*b; float k=a/max(a+b,1e-4), away=vI.w*0.377; const float S=1.15;
+  vec2 u1=vec2(dot(vO,E)*S*1.25+away,vG.w*S+away*3.1), u2=vec2(dot(vO,F)*S*1.25+away+0.43,vG.w*S+away*1.7);
+  vec3 dif=mix(texture2D(uBark,u2).rgb,texture2D(uBark,u1).rgb,k), n1=texture2D(uRelief,u1).xyz, n2=texture2D(uRelief,u2).xyz; float high=mix(n2.z,n1.z,k), seam=smoothstep(0.10,0.75,vI.y);
+  // Where cords melt together neither side fits: there the bark simply runs upwards.
+  { float g=abs(Ng.z)/(abs(Ng.x)+abs(Ng.z)+1e-3); g=smoothstep(0.35,0.65,g); vec2 w=vec2(mix(vP.z,vP.x,g)*S*1.3,vP.y*S); dif=mix(dif,texture2D(uBark,w).rgb,seam); high=mix(high,texture2D(uRelief,w).z,seam); }
+  n1.xy=n1.xy*2.0-1.0; n2.xy=n2.xy*2.0-1.0; vec3 N=normalize(Ng+2.3*(E*n1.x*k+F*n2.x*(1.0-k)+T*mix(n2.y,n1.y,k))); if(dot(N,V)<0.02) N=normalize(N+V*(0.02-dot(N,V)));
+  float up=smoothstep(${f(FOOT)},0.70,vI.x), low=smoothstep(-0.70,-1.50,vP.y), cave=smoothstep(0.12,0.62,high)*mix(1.0,0.22,seam), patch1=n3(vP*3.1+4.0), patch2=n3(vP*13.0);
+  vec3 wood=dif*mix(vec3(0.40,0.31,0.23),vec3(0.62,0.54,0.45),patch1); wood=mix(wood,wood*vec3(0.42,0.38,0.36),low*0.45);
+  // Moss sits where rain stays: on top of roots and limbs, and in the cracks near the water.
+  float moss=smoothstep(0.50,0.78,Ng.y*0.42+patch1*0.42+patch2*0.24+low*0.20-high*0.16); wood=mix(wood,mix(vec3(0.030,0.042,0.010),vec3(0.105,0.125,0.028),patch2*high*1.6),moss*0.85); N=normalize(mix(N,Ng+0.5*vec3(n3(vP*70.0)-0.5,0.3,n3(vP*70.0+9.0)-0.5),moss*0.6));
+  vec3 L=vec3(0.0,${f(HEART)},0.0)-vP; float d=length(L), inside=max(0.0,dot(N,L/max(d,1e-3))), nl=max(0.0,dot(N,KEY)), sun=nl>0.0?moonlit(vP+Ng*0.02,0.035,0.012):0.0, eve=max(0.0,dot(N,EVE)*0.75+0.25), open=vSky*vSky;
+  vec3 c=wood*(SKYC*(0.10+0.62*open*(0.55+0.45*N.y))*cave+MOON*nl*sun*mix(1.0,cave,0.6)+vec3(1.0,0.78,0.62)*eve*0.22*cave*vSky);
+  float wet=low*0.75+0.12, gl=mix(14.0,70.0,wet), nh=max(0.0,dot(N,normalize(KEY+V))); c+=MOON*pow(nh,gl)*nl*sun*mix(0.030,0.26,wet)*(1.0-moss)*cave; c+=SKYC*pow(1.0-max(0.0,dot(N,V)),4.0)*0.22*vSky*cave*(0.3+wet);
   float lamp=uGlow*dim();
-  c+=wood*uLamp*lamp*(inside*1.5/(0.16+d*d*5.0)+0.55*max(0.0,-N.y*0.6+0.4)/(0.6+d*d));       // what the lamp reaches directly, and what the water sends back
+  c+=wood*uLamp*lamp*cave*(inside*1.7/(0.16+d*d*6.0)+0.75*max(0.0,-N.y*0.6+0.4)/(0.6+d*d));   // what the lamp reaches directly, and what the water sends back
   // Light in the seams: strong by the heart, then thinner; and slow sap that rises.
   float sap=pow(0.5+0.5*sin(vI.x*30.0-uTime*0.9+vI.w*1.9),6.0);
-  c+=uLamp*seam*seam*lamp*(exp(-d*d*4.2)*0.46+exp(-d*1.5)*0.13+0.055*sap*(1.0-up*0.6)+uPulse*0.12*exp(-d));
-  c+=mix(uHue,vec3(1.0),0.4)*vWave*(0.10+rim*0.6+seam*0.5);
+  c+=uLamp*seam*seam*lamp*high*(exp(-d*d*11.0)*0.60+exp(-d*2.4)*0.035+0.020*sap*(1.0-up*0.6)+uPulse*0.12*exp(-d));
+  float rim=pow(1.0-max(0.0,dot(N,V)),2.5); c+=mix(uHue,vec3(1.0),0.4)*vWave*(0.04+rim*0.35+0.30*high*high);
   float front=uQuery*1.02, wash=smoothstep(0.25,0.95,vHeat)*uFocus*smoothstep(vI.x-0.01,vI.x+0.05,front);
-  c=c*mix(1.0,0.55,uFocus*(1.0-wash))+uCoral*wash*(0.015+0.34*seam*seam+0.10*rim+0.05*b*b);
+  c=c*mix(1.0,0.50,uFocus*(1.0-wash))+uCoral*wash*(0.02+0.42*high*high*high+0.08*rim);
   c+=uLamp*vTip*0.5;
-  gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0)
+  gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0))
   }
 
   private buildTwigs() {
     const ts = this.twigs, n = ts.length, g = this.h.strips(n > 3000 ? 4 : 8, n), set = (k: string, w: number, get: (t: Twig, i: number) => number[]) => { const a = new Float32Array(n * w); ts.forEach((t, i) => a.set(get(t, i), i * w)); const x = new THREE.InstancedBufferAttribute(a, w); g.setAttribute(k, x); return x }
     for (const k of [0, 1, 2, 3]) set('p' + k, 3, t => { const p = t.p[k]; return [p.x, p.y, p.z] })
     set('size', 4, t => [t.r0, t.r1, t.w0, t.w1]); this.warm = set('heat', 1, () => [0])
-    this.h.put(new THREE.Mesh(g, this.h.material(`attribute vec3 p0,p1,p2,p3; attribute vec4 size; attribute float heat; varying vec3 vP,vSide,vView; varying float vX,vW,vHeat,vZ,vWave;
+    this.cast(this.h.put(new THREE.Mesh(g, this.h.material(`${SKY} attribute vec3 p0,p1,p2,p3; attribute vec4 size; attribute float heat; varying vec3 vP,vSide,vView; varying float vX,vW,vHeat,vZ,vWave,vSky,vLive;
 vec3 on(float t){ float u=1.0-t; return u*u*u*p0+3.0*u*u*t*p1+3.0*u*t*t*p2+t*t*t*p3; }
 void main(){ float w=mix(size.z,size.w,position.x), g=(w-0.2)*1.1, live=smoothstep(g,g+0.10,uGrow); vec3 p=bend(on(position.x)), q=bend(on(position.x+0.03)); vec4 m=modelMatrix*vec4(p,1.0);
   vec3 view=normalize(cameraPosition-m.xyz), side=normalize(cross(normalize(q-p),view)+vec3(1e-5)); float z=length(cameraPosition-m.xyz), r=max(mix(size.x,size.y,position.x),z*0.00052/uPx*2.0);
-  m.xyz+=side*position.y*r*live; gl_Position=live<0.01?vec4(2.0,2.0,2.0,1.0):projectionMatrix*viewMatrix*m; vP=p; vSide=side; vView=view; vX=position.y; vW=w; vHeat=heat; vZ=haze(-(viewMatrix*m).z); vWave=wave(p); }`,
-      `${LIGHT} varying vec3 vP,vSide,vView; varying float vX,vW,vHeat,vZ,vWave;
+  m.xyz+=side*position.y*r*live; gl_Position=live<0.01?vec4(2.0,2.0,2.0,1.0):projectionMatrix*viewMatrix*m; vP=p; vSide=side; vView=view; vX=position.y; vW=w; vHeat=heat; vZ=haze(-(viewMatrix*m).z); vWave=wave(p); vLive=live;
+#ifndef CAST
+  vSky=sky(p);
+#endif
+}`,
+      `${LIGHT} varying vec3 vP,vSide,vView; varying float vX,vW,vHeat,vZ,vWave,vSky,vLive;
 void main(){ vec3 N=normalize(vSide*vX+vView*sqrt(max(0.0,1.0-vX*vX))), L=vec3(0.0,${f(HEART)},0.0)-vP; float d=length(L), eve=max(0.0,dot(N,EVE)*0.75+0.25);
   vec3 wood=vec3(0.135,0.098,0.080)*mix(vec3(1.0),uHue+0.35,0.22);
-  vec3 c=wood*(SKYC*(0.10+0.30*(N.y*0.5+0.5))+vec3(1.0,0.78,0.66)*eve*0.6+uLamp*uGlow*dim()*2.2*max(0.0,dot(N,L/d)*0.6+0.4)/(0.6+d*d));
+  vec3 c=wood*(SKYC*(0.08+0.5*vSky*vSky*(N.y*0.5+0.5))+vec3(1.0,0.78,0.66)*eve*0.2*vSky+MOON*max(0.0,dot(N,KEY))*moonlit(vP,0.03,0.03)+uLamp*uGlow*dim()*2.2*max(0.0,dot(N,L/d)*0.6+0.4)/(0.6+d*d));
   c+=mix(uHue,vec3(1.0),0.4)*vWave*0.35; float wash=vHeat*uFocus*smoothstep(vW-0.01,vW+0.04,uQuery*1.02);
-  c=c*mix(1.0,0.55,uFocus*(1.0-wash))+uCoral*wash*0.62; gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0)
+  c=c*mix(1.0,0.55,uFocus*(1.0-wash))+uCoral*wash*0.62; gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0))
   }
 
   /** The leaves nobody has written on: they make the clouds full. */
   private buildSpare(n: number) {
-    const ts = this.twigs, area = this.at.map(h => h.size ** 2), all = area.reduce((a, b) => a + b, 0), N = Math.round(clamp(all * 3000, 2600, 7500) * clamp(1500 / Math.max(1, n), 0.25, 1))
+    const ts = this.twigs, area = this.at.map(h => h.size ** 2), all = area.reduce((a, b) => a + b, 0), N = Math.round(clamp(all * 9500, 6000, 22000) * clamp(1500 / Math.max(1, n), 0.25, 1))
     const at = new Float32Array(N * 4), dir = new Float32Array(N * 4), tint = new Float32Array(N * 3), by: Twig[][] = this.at.map((_, k) => ts.filter(t => t.topic === k)), c = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 }
     this.h.u.uHue.value.getHSL(hsl)
     let k = 0, left = 0
@@ -154,21 +182,24 @@ void main(){ vec3 N=normalize(vSide*vX+vView*sqrt(max(0.0,1.0-vX*vX))), L=vec3(0
       if (!t) { left++; continue }
       const base = bezier(t.p, 0.25 + 0.75 * hash(i + 0.43)), a = hash(i + 0.57) * 6.2832, out = V(base.x - h.x, 0, base.z - h.z).multiplyScalar(0.9 / h.size), reach = (0.03 + 0.10 * hash(i + 0.71)) * (0.6 + h.size)
       const d = V(Math.sin(a), (hash(i + 0.83) - 0.42) * 1.3, Math.cos(a)).addScaledVector(out, 0.9).normalize(), p = base.addScaledVector(d, reach)
-      at.set([p.x, p.y, p.z, 0.036 + 0.034 * hash(i + 0.91)], (i - left) * 4); dir.set([d.x, d.y, d.z, hash(i + 0.97)], (i - left) * 4)
+      at.set([p.x, p.y, p.z, 0.021 + 0.018 * hash(i + 0.91)], (i - left) * 4); dir.set([d.x, d.y, d.z, hash(i + 0.97)], (i - left) * 4)
       const under = clamp((p.y - h.y) / (0.3 * h.size) + 0.5)
-      c.setHSL(((tone(hsl.h * 360, this.at.length, k) + (hash(i + 0.13) - 0.5) * 14) / 360 + 1) % 1, 0.50 + 0.16 * hash(i + 0.23), 0.085 + 0.085 * under + 0.05 * hash(i + 0.29)); tint.set([c.r, c.g, c.b], (i - left) * 3)
+      c.setHSL(((tone(hsl.h * 360, this.at.length, k) + (hash(i + 0.13) - 0.5) * 14) / 360 + 1) % 1, 0.52 + 0.16 * hash(i + 0.23), 0.13 + 0.03 * under + 0.10 * hash(i + 0.29)); tint.set([c.r, c.g, c.b], (i - left) * 3)
     }
     const g = fan(PLAIN, [0, 0.55, 1]), M = N - left
     g.setAttribute('at', new THREE.InstancedBufferAttribute(at, 4)); g.setAttribute('dir', new THREE.InstancedBufferAttribute(dir, 4)); g.setAttribute('tint', new THREE.InstancedBufferAttribute(tint, 3)); g.instanceCount = M
-    this.h.put(new THREE.Mesh(g, this.h.material(`${POSE} attribute vec4 at,dir; attribute vec3 tint; varying vec3 vC,vN,vP; varying vec2 vL; varying float vZ,vWave,vTop;
+    this.cast(this.h.put(new THREE.Mesh(g, this.h.material(`${SKY}${POSE} attribute vec4 at,dir; attribute vec3 tint; varying vec3 vC,vN,vP; varying vec2 vL; varying float vZ,vWave,vTop,vSky,vLive;
 void main(){ vTop=dir.w; float s=dir.w, live=smoothstep(0.74+0.16*s,0.98+0.10*s,uGrow); vec3 o=bend(at.xyz), face=vec3(sin(s*39.0)*0.55+0.05*sin(uTime*(0.9+s)+s*50.0),0.9,cos(s*57.0)*0.55+0.06*sin(uTime*(0.7+s)+s*80.0));
-  mat3 M=pose(dir.xyz+vec3(0.0,-0.25,0.0),face); vec3 p=o+M*(position*vec3(1.0,1.0,1.3))*at.w*2.0*live; vec4 m=modelViewMatrix*vec4(p,1.0); gl_Position=live<0.01?vec4(2.0,2.0,2.0,1.0):projectionMatrix*m; vC=tint; vN=M*normalize(vec3(-position.x*0.5,0.15,1.0)); vP=p; vL=uv; vZ=haze(-m.z); vWave=wave(p); }`,
-      `${LIGHT} varying vec3 vC,vN,vP; varying vec2 vL; varying float vZ,vWave,vTop;
-void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP), L=vec3(0.0,${f(HEART)},0.0)-vP; float d=length(L), side=dot(N,V)<0.0?-1.0:1.0; N*=side; float eve=dot(N,EVE), sky=N.y*0.5+0.5;
-  vec3 c=vC*(SKYC*(0.35+0.9*sky)+vec3(1.0,0.86,0.74)*(max(0.0,eve)*1.0+max(0.0,-eve)*1.5*pow(max(0.0,dot(-V,EVE)),1.0))+vec3(0.75,0.85,1.0)*max(0.0,dot(N,normalize(vec3(-0.55,0.55,0.62))))*0.9);
-  c+=(vC*2.4+0.012)*uLamp*uGlow*dim()*(0.35+0.65*abs(dot(N,L/d)))*1.9/(0.35+d*d);     // the lamp from below, partly through the leaf
-  c*=(0.30+0.5*vL.y)*mix(0.30,0.85,vTop); c+=mix(uHue,vec3(1.0),0.3)*vWave*0.30; c*=mix(1.0,0.42,uFocus);
-  gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0)
+  mat3 M=pose(dir.xyz+vec3(0.0,-0.25,0.0),face); vec3 p=o+M*(position*vec3(1.0,1.0,1.3))*at.w*2.0*live; vec4 m=modelViewMatrix*vec4(p,1.0); gl_Position=live<0.01?vec4(2.0,2.0,2.0,1.0):projectionMatrix*m; vC=tint; vN=M*normalize(vec3(-position.x*0.5,0.15,1.0)); vP=p; vL=uv; vZ=haze(-m.z); vWave=wave(p); vLive=live;
+#ifndef CAST
+  vSky=sky(p);
+#endif
+}`,
+      `${LIGHT}${LEAF} varying vec3 vC,vN,vP; varying vec2 vL; varying float vZ,vWave,vTop,vSky;
+void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP), L=vec3(0.0,${f(HEART)},0.0)-vP; if(dot(N,V)<0.0) N=-N;
+  vec3 col=vC*(0.72+0.40*vL.y)*mix(0.78,1.12,vTop); col=mix(col,vec3(0.16,0.085,0.022),step(0.93,vTop)*0.7);
+  vec3 c=leaf(col,N,V,vSky,moonlit(vP,0.05,0.035),L,length(L),0.7); c+=mix(uHue,vec3(1.0),0.3)*vWave*0.30; c*=mix(1.0,0.30,uFocus);
+  gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vZ,0.0,1.0))*mix(0.2,1.0,uFade),1.0); }`, SOLID)), 0))
     this.spare.push({ geo: g, all: M })
   }
 
@@ -178,29 +209,32 @@ void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP), L=vec3(0.0,${
     for (const [k, a, w] of [['p4', p4, 4], ['isle', isle, 3], ['limb', limb, 3], ['tint', tint, 3], ['hot', hot, 1], ['seed', seeds, 1]] as const) { g.setAttribute(k, new THREE.InstancedBufferAttribute(a, w)); glow.setAttribute(k, new THREE.BufferAttribute(a, w)) }
     g.instanceCount = n
     const state = 'attribute vec4 p4; attribute vec3 isle,limb,tint; attribute float hot,seed; uniform float uSize,uPick,uPickA,uCrowd,uMany;'
-    this.h.put(new THREE.Mesh(g, this.h.material(`${POSE} ${state} varying vec3 vC,vN,vP; varying vec2 vL; varying float vA,vHot,vMe,vWave,vPx,vSeed,vHigh;
-void main(){ vHigh=p4.y; float me=float(gl_InstanceID==int(uPick))*uPickA, h=hot*uArrive*uFocus, live=smoothstep(0.84+0.06*seed,1.02+0.10*seed,uGrow); live*=1.0+0.35*sin(3.1416*live); vec3 o=star(p4,isle), from=bend(limb), view=normalize(cameraPosition-o);
+    this.cast(this.h.put(new THREE.Mesh(g, this.h.material(`${SKY}${POSE} ${state} varying vec3 vC,vN,vP; varying vec2 vL; varying float vA,vHot,vMe,vWave,vPx,vSeed,vSky,vLive;
+void main(){ float me=float(gl_InstanceID==int(uPick))*uPickA, h=hot*uArrive*uFocus, live=smoothstep(0.84+0.06*seed,1.02+0.10*seed,uGrow); live*=1.0+0.35*sin(3.1416*live); vec3 o=star(p4,isle), from=bend(limb), view=normalize(cameraPosition-o);
   vec3 along=normalize(o-from+vec3(1e-4))+vec3(0.0,0.42,0.0); along-=view*dot(along,view)*0.55;
   vec3 face=vec3(0.7*sin(seed*47.0)+0.07*sin(uTime*(0.6+seed*0.5)+seed*50.0),0.85,0.7*cos(seed*91.0)+0.08*sin(uTime*(0.5+seed*0.4)+seed*70.0)); mat3 M=pose(along,normalize(mix(normalize(face),view,0.56+0.30*me)));
-  float size=uSize*(0.088+0.030*seed)*mix(1.0,mix(1.0,1.45,uCrowd),h)*(1.0+0.45*me)*(1.0+0.12*wave(o)+0.05*uPulse*sin(uTime*5.0+seed*6.0))*live*smoothstep(0.0,0.5,uFade)*mix(1.0,0.8,uApart);
+  float size=uSize*(0.060+0.022*seed)*mix(1.0,mix(1.0,1.45,uCrowd),h)*(1.0+0.45*me)*(1.0+0.12*wave(o)+0.05*uPulse*sin(uTime*5.0+seed*6.0))*live*smoothstep(0.0,0.5,uFade)*mix(1.0,0.8,uApart);
   vec3 p=o+M*(position-vec3(0.0,0.56,0.0))*size; vec4 m=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*m;
   // Drawn as if a little nearer, so that what decorates never lies on what means something.
-  vec4 z=projectionMatrix*(m+vec4(0.0,0.0,0.07+0.22*max(h,me),0.0)); gl_Position.z=z.z/z.w*gl_Position.w; if(live<0.01) gl_Position=vec4(2.0,2.0,2.0,1.0);
+#ifndef CAST
+  vSky=sky(p); vec4 z=projectionMatrix*(m+vec4(0.0,0.0,0.07+0.22*max(h,me),0.0)); gl_Position.z=z.z/z.w*gl_Position.w;
+#endif
+  vLive=live; if(live<0.01) gl_Position=vec4(2.0,2.0,2.0,1.0);
   vC=tint; vHot=h; vMe=me; vWave=wave(o); vL=uv; vSeed=seed; vN=M*normalize(vec3(-position.x*0.6,0.1,1.0)); vP=p; vPx=size*uScale*32.0/max(-m.z,0.1); vA=haze(-m.z)*(1.0-0.30*uPickA*(1.0-me)); }`,
-      `${LIGHT} uniform float uMany,uCrowd; varying vec3 vC,vN,vP; varying vec2 vL; varying float vA,vHot,vMe,vWave,vPx,vSeed,vHigh;
-void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP); if(dot(N,V)<0.0) N=-N; float r=vL.y, x=vL.x, eve=max(0.0,dot(-V,EVE));
+      `${LIGHT}${LEAF} uniform float uMany,uCrowd; varying vec3 vC,vN,vP; varying vec2 vL; varying float vA,vHot,vMe,vWave,vPx,vSeed,vSky;
+void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP); if(dot(N,V)<0.0) N=-N; float r=vL.y, x=vL.x;
   // Veins leave the foot together and fork on their way out, as in the real leaf.
   float n1=x*7.0, n2=x*14.0, w1=fwidth(n1), w2=fwidth(n2), v1=smoothstep(0.10+w1,0.02,abs(fract(n1)-0.5)), v2=smoothstep(0.13+w2,0.03,abs(fract(n2+0.5)-0.5))*smoothstep(0.35,0.6,r), fine=smoothstep(14.0,42.0,vPx);
-  float vein=max(v1,v2*0.8)*fine*smoothstep(0.0,0.2,r), edge=smoothstep(0.90,1.0,r)*fine, light=0.38+0.16*N.y+0.40*max(0.0,dot(N,normalize(vec3(-0.45,0.55,0.70))));
-  vec3 base=mix(vC,uCoral,vHot); float lum=dot(vC,vec3(0.3,0.55,0.15));
-  float under=smoothstep(-0.32,0.48,vHigh); vec3 c=base*(0.14+0.86*light)*(0.40+0.65*r)*mix(0.36,1.05,under); c+=mix(base,vec3(1.0,0.96,0.86),0.45)*(vein*0.26+edge*0.34)*(0.5+lum)+base*pow(1.0-r,2.0)*0.30;
-  c+=base*eve*0.22; c*=mix(1.0,0.86+0.14*sin(uTime*(0.5+vSeed*0.6)+vSeed*40.0),0.8);
-  c=mix(c,c*0.13+uDeep*0.35,uFocus*(1.0-vHot)*(1.0-vMe)); c*=mix(1.0,mix(0.56,0.95,uCrowd),vHot); c+=base*vHot*0.22*uCrowd+mix(base,vec3(1.0),0.5)*(vMe*0.55+vWave*0.55);
-  gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vA,0.0,1.15)),1.0); }`, SOLID)), 0)
+  float vein=max(v1,v2*0.8)*fine*smoothstep(0.0,0.2,r), age=smoothstep(0.55,1.0,r+(n3(vec3(x*3.0,r*3.0,vSeed*90.0))-0.5)*0.7)*smoothstep(0.35,0.9,fract(vSeed*13.7));
+  // Every leaf differs a little; some turn at the edge first.
+  vec3 col=vC*(0.80+0.35*fract(vSeed*7.3))*(0.74+0.34*r); col=mix(col,vec3(0.42,0.27,0.035)*(0.6+dot(vC,vec3(0.8))),age*0.55); col*=1.0+0.30*vein; col=mix(col,uCoral,vHot);
+  vec3 L=vec3(0.0,${f(HEART)},0.0)-vP, c=leaf(col,N,V,mix(vSky,1.0,vHot),mix(moonlit(vP,0.05,0.035),1.0,vHot),L,length(L),1.0);
+  c=mix(c,c*0.13+uDeep*0.35,uFocus*(1.0-vHot)*(1.0-vMe)); c*=mix(1.0,mix(0.56,0.95,uCrowd),vHot); c+=uCoral*vHot*(0.10+0.22*uCrowd)+mix(col,vec3(1.0),0.5)*(vMe*0.55+vWave*0.45);
+  gl_FragColor=vec4(mix(uDeep*0.5,c,clamp(vA,0.0,1.15)),1.0); }`, SOLID)), 0))
     this.h.put(new THREE.Points(glow, this.h.material(`${state} varying vec3 vC; varying float vA;
 void main(){ float me=float(gl_VertexID==int(uPick))*uPickA, h=hot*uArrive*uFocus; vec3 p=star(p4,isle); vec4 m=modelViewMatrix*vec4(p,1.0); m.z+=0.05; gl_Position=projectionMatrix*m; float z=max(-m.z,0.1);
   gl_PointSize=clamp(uScale*uSize*(6.2+4.0*max(h*uCrowd,me)+3.0*wave(p))/z,2.0,220.0); vC=mix(tint,uCoral,h);
-  vA=(0.020*uMany*mix(1.0,0.10,uFocus*(1.0-h))+h*0.17*uCrowd+me*0.20+0.20*wave(p)*uMany)*haze(z)*uFade*smoothstep(0.92,1.1,uGrow); }`,
+  vA=(0.003*uMany*mix(1.0,0.10,uFocus*(1.0-h))+h*0.17*uCrowd+me*0.20+0.20*wave(p)*uMany)*haze(z)*uFade*smoothstep(0.92,1.1,uGrow); }`,
       'varying vec3 vC; varying float vA; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; gl_FragColor=vec4(vC*vA*(exp(-d*d*5.0)-0.0067),1.0); }')), 5)
   }
   private buildStalks() {
@@ -230,7 +264,7 @@ void main(){ float s=kind.y, k=fract(s*7.7+uTime*0.020*(0.7+0.6*s)), drop=at.y-(
   else { o.y+=0.004*sin(uTime*0.7+s*30.0); along=vec3(sin(s*90.0),0.0,cos(s*90.0)); face=vec3(0.05*sin(uTime*0.6+s*20.0),1.0,0.05*cos(uTime*0.5+s*50.0)); }
   mat3 M=pose(along,face); vec3 p=o+M*(position-vec3(0.0,0.5,0.0))*size; vec4 m=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*m; vP=p; vL=uv; vZ=haze(-m.z); vC=tint; vS=s; vF=kind.x; }`,
       `${LIGHT} varying vec3 vC,vP; varying vec2 vL; varying float vZ,vS,vF; void main(){ float d=length(vec3(0.0,${f(HEART)},0.0)-vP); vec3 base=vC*(0.7+0.6*vS)+0.02;
-  vec3 c=base*(SKYC*0.55+uLamp*uGlow*dim()*2.4/(0.5+d*d))*(0.6+0.6*vL.y)*(1.0+0.6*vF); gl_FragColor=vec4(mix(uDeep*0.5,c*mix(1.0,0.6,uFocus),clamp(vZ,0.0,1.0))*uFade,1.0); }`, SOLID)), 0)
+  vec3 c=base*(SKYC*0.45+MOON*0.22*moonlit(vP,0.05,0.03)+uLamp*uGlow*dim()*0.9/(0.5+d*d))*(0.6+0.6*vL.y); gl_FragColor=vec4(mix(uDeep*0.5,c*mix(1.0,0.6,uFocus),clamp(vZ,0.0,1.0))*uFade,1.0); }`, SOLID)), 0)
   }
 
   private buildRunners() {
@@ -260,7 +294,7 @@ void main(){ float s=uQuery*1.02-id.y*0.0075-fract(id.x*0.37)*0.03, x=clamp(s,0.
     if (some.length) this.routes.needsUpdate = true
     this.runners.geometry.setDrawRange(0, some.length * TRAIL)
   }
-  dispose() { this.routes.dispose() }
+  dispose() { this.routes.dispose(); for (const c of this.casts.children as THREE.Mesh[]) (c.material as THREE.Material).dispose(); this.casts.clear() }
 }
 
 /** Rings on the water, one per year, the oldest in the middle, as in wood. Each has twelve pieces, one per month, as bright as that month is full. */
@@ -274,7 +308,7 @@ void main(){ float l=length(vP), a=atan(vP.x,vP.y)/6.28318+0.5, wob=0.012*sin(a*
   float mo=a*12.0, k=floor(mo), q=abs(fract(mo)-0.5)*2.0, cut=1.0-smoothstep(1.0-0.10/max(l,0.5)-fwidth(mo)*2.0,1.0-0.06/max(l,0.5),q), full=texelFetch(uYears,ivec2(int(k)%12,int(y)),0).r;
   float d=abs(fract(x)-0.5), wide=0.012+0.040*full, line=smoothstep(wide+e*1.3,wide,d)*full*min(1.0,wide*2.4/e), base=smoothstep(e*1.5+0.012,0.004,d)*0.06*min(1.0,0.03/e), soft=exp(-d*d*26.0)*full*0.16, talk=uPulse*pow(0.5+0.5*sin(l*6.0-uTime*5.0),4.0), w=(distance(vec3(vP.x,${f(GROUND)},vP.y),uWave.xyz)-uWave.w)*3.2, wv=uWaveA*exp(-w*w);
   float born=smoothstep(l*0.22+0.10,l*0.22+0.35,uGrow); vec3 c=mix(uLamp,mix(uHue,vec3(1.0),0.25),0.35+0.45*(y+0.5)/${f(years)});
-  gl_FragColor=vec4(c*((line*0.17+soft*0.55)*(0.72+0.28*sin(vP.x*7.0+sin(vP.y*9.0+uTime*0.4)*2.0))*cut*(1.0+talk+1.5*wv)+base)*vZ*born*uFade*mix(1.0,0.45,uFocus),1.0); }`)
+  gl_FragColor=vec4(c*((line*0.085+soft*0.30)*(0.72+0.28*sin(vP.x*7.0+sin(vP.y*9.0+uTime*0.4)*2.0))*cut*(1.0+talk+1.5*wv)+base*0.5)*vZ*born*uFade*mix(1.0,0.45,uFocus),1.0); }`)
   m.uniforms = { ...h.u, uYears: { value: tex } }
   const mesh = h.put(new THREE.Mesh(new THREE.CircleGeometry(R, 72).rotateX(-Math.PI / 2).translate(0, GROUND - 0.03, 0), m), 1)
   mesh.addEventListener('removed', () => tex.dispose())
