@@ -17,6 +17,7 @@
   - 图片（macOS 原生 OCR + 可选本机模型画面描述）
   - 音视频（macOS `mlx-whisper` 本地转写；对话时的麦克风用更快的 `Qwen3-ASR`）
   - macOS 本机数据连接（iMessage、通话记录、Chrome 历史，按需手动触发）
+  - 交给 AI 导入：在「导入」页复制说明，发给这台电脑上的 AI（如 Claude Code、Codex），由它取数据、预检，经你同意后通过本机接口写入；接入新平台不用改代码
   - 内置虚构演示人物与模拟数据，零门槛体验
 - **本地混合检索**：`fastembed`（`bge-small-zh`）+ `usearch` 向量索引 + `jieba` 分词 + `bge-reranker-base` 重排。
 - **AI 搜索**：模型结合本地记忆与联网结果作答，逐条标注来源，可存回记忆。联网步骤只收到搜索词，不收到记忆原文；需要模型服务支持 Responses API 的 `web_search`。
@@ -91,6 +92,7 @@ uv sync --python 3.12 --default-index https://pypi.org/simple
 ./jarvis new 名字 --alias 昵称1 昵称2  # 新建人物
 ./jarvis use 名字                     # 切换当前人物
 ./jarvis import ./notes ./chat.txt   # 导入文件或目录
+./jarvis guide                       # 打印交给 AI 的导入说明
 ./jarvis note "记下一条想法"          # 快速记录文字
 ./jarvis search "关键词"              # 检索记忆
 ./jarvis ask "总结一下最近的想法"     # 向 JARVIS 提问（加 --twin 切换分身模式）
@@ -118,6 +120,7 @@ uv sync --python 3.12 --default-index https://pypi.org/simple
 │   ├── brain.py        # LLM 调用、对话/画像生成与 AI 搜索
 │   ├── store.py        # SQLite + usearch 向量存储与混合检索
 │   ├── ingest.py       # 异步导入队列与本机数据源接入
+│   ├── handoff.py      # 交给 AI 的导入说明与结构化导入接口
 │   ├── parsers.py      # 多格式文档与聊天记录解析
 │   ├── media.py        # 语音识别、朗读与图像/视频理解
 │   ├── tts.py          # 本机真人声合成（Qwen3-TTS）

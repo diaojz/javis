@@ -1,6 +1,6 @@
 import { forget } from './face'
 import type { Quality } from './pace'
-import { del, events, get, patch, post, raw, KIND } from './api'
+import { del, events, get, patch, post, raw, DEMO, KIND } from './api'
 import type { Claim, Distill, Doc, Interview, Job, Memory, Persona, Person, Portrait, Settings, Stats, System } from './api'
 import { act, clock, day, h, modal, num, size, toast } from './dom'
 import { pieces } from './find'
@@ -49,6 +49,27 @@ const field = (label: string, input: HTMLElement, hint?: string) => h('label', {
 const empty = (text: string, ...more: Node[]) => h('div', { class: 'empty' }, h('p', {}, text), ...more)
 
 // ---------------------------------------------------------------- import
+/** Instructions to hand to an AI on this computer. Fetched ahead: a browser only lets a click copy at once. */
+function handoff(c: Ctx) {
+  if (DEMO) return ''
+  const what = h('input', { placeholder: '例如：我的微博；微信里和小王的聊天', maxlength: 200, 'aria-label': '要接入的数据' })
+  const text = h('textarea', { rows: 10, readonly: true, 'aria-label': '给 AI 的说明' })
+  const more = h('details', {}, h('summary', {}, '查看说明全文'), text)
+  const copy = h('button', { type: 'button', disabled: true, onclick: act(async () => {
+    try { await navigator.clipboard.writeText(text.value); toast('已复制，发给这台电脑上的 AI 即可') }
+    catch { more.open = true; text.focus(); text.select(); toast('浏览器不让自动复制，已选中全文，请手动复制', true) }
+  }) }, '复制说明')
+  let guide = ''
+  const fill = () => { text.value = guide + (what.value.trim() ? `\n${what.value.trim()}\n` : '') }
+  what.addEventListener('input', fill)
+  void raw('GET', `/p/${c.pid}/guide`).then(r => r.text()).then(t => { guide = t; fill(); copy.disabled = false })
+    .catch(e => toast(`没有取到给 AI 的说明：${(e as Error).message}`, true))
+  return h('section', { class: 'panel handoff' },
+    h('h3', {}, '让 AI 帮忙导入'),
+    h('p', { class: 'hint' }, '微博、微信、抖音等平台的数据，可以让这台电脑上的 AI（如 Claude Code、Codex）去取。写明要接入什么，复制说明发给它；它会先给你看样例，等你同意再写入。'),
+    h('form', { class: 'row', onsubmit: (e: Event) => e.preventDefault() }, what, copy), more)
+}
+
 const feed: Panel = async (c, box, alive) => {
   const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => { const fs = [...pick.files!]; pick.value = ''; await c.upload(fs) } })
   const path = h('input', { placeholder: '~/Documents/日记', 'aria-label': '文件夹路径' })
@@ -66,6 +87,7 @@ const feed: Panel = async (c, box, alive) => {
       path.value = ''; toast(`${js.length} 个文件已排队`); await c.poll()
     }) }, '导入')),
     h('p', { class: 'hint' }, '也可以把文件放进收件箱，会自动导入：', h('code', {}, c.stats.inbox)),
+    handoff(c),
     h('h3', {}, '写手记'), title, note,
     h('div', { class: 'row end' }, micButton(note), h('button', { type: 'button', onclick: act(async () => {
       if (!note.value.trim()) return

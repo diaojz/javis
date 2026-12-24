@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
-from . import atlas, brain, config, demo, embed, ingest, media, mock, pack, store, tts
+from . import atlas, brain, config, demo, embed, handoff, ingest, media, mock, pack, store, tts
 
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 
@@ -416,6 +416,14 @@ class Note(BaseModel):
 def note(pid: str, b: Note):
     V(pid)
     return ingest.add_note(pid, b.text.strip(), b.title, when=b.ts)
+
+
+@app.get("/api/p/{pid}/guide")
+def guide(pid: str): return Response(handoff.guide(V(pid).persona), media_type="text/markdown; charset=utf-8")
+
+
+@app.post("/api/p/{pid}/records")
+def records(pid: str, b: handoff.Records): return handoff.take(V(pid), pid, b)
 
 
 @app.get("/api/connectors")

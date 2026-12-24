@@ -170,6 +170,9 @@ nav button[aria-pressed=true] { color: var(--accent); border-left-color: var(--g
 .panel { display: flex; flex-direction: column; gap: 10px; }
 .panel > .danger { align-self: flex-start; }
 .panel > *, .list > *, .jobs > *, .docs > * { flex-shrink: 0; }
+.handoff .row button { flex: none; }
+.handoff summary { cursor: pointer; font-size: 13px; color: var(--dim); }
+.handoff details textarea { margin-top: 8px; font-size: 13px; }
 .drop { display: flex; flex-direction: column; gap: 2px; padding: 24px 12px; white-space: normal; background: transparent; color: var(--text); border: 1px dashed hsl(var(--hue) 40% 60% / .5); }
 .drop:hover { background: hsl(var(--hue) 40% 50% / .1); }
 .drop span { font-size: 13px; color: var(--dim); }

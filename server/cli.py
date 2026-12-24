@@ -57,6 +57,7 @@ def main():
     x = sub.add_parser("new", help="新建人物"); x.add_argument("name"); x.add_argument("--alias", nargs="*", default=[], help="聊天记录里的昵称")
     x = sub.add_parser("use", help="切换当前人物"); x.add_argument("name")
     x = sub.add_parser("import", help="导入文件或文件夹"); x.add_argument("paths", nargs="+")
+    sub.add_parser("guide", help="打印交给 AI 的导入说明")
     x = sub.add_parser("note", help="写入一条文字"); x.add_argument("text")
     x = sub.add_parser("connect", help="读取本机数据"); x.add_argument("kind", choices=["imessage", "calls", "chrome"])
     x = sub.add_parser("people", help="列出聊天里的人；--me 指定哪些是本人"); x.add_argument("--me", nargs="+")
@@ -79,6 +80,8 @@ def main():
     if o.cmd == "import":
         ids = [j["id"] for x in o.paths for j in get(f"/api/p/{pid}/path", {"path": str(Path(x).expanduser().resolve())})]
         print(f"导入到「{p['name']}」，共 {len(ids)} 个文件"); wait(pid, set(ids))
+    elif o.cmd == "guide":
+        print(call(f"/api/p/{pid}/guide").read().decode())
     elif o.cmd == "note":
         print(f"✓ 已记下 {get(f'/api/p/{pid}/note', {'text': o.text})['chunks']} 段")
     elif o.cmd == "mock":
