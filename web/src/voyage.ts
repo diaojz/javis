@@ -70,5 +70,9 @@ export const flight = {
   whole: (p: number) => 1 - smooth(p / 0.3),
   lift: curve([[0, 0], [0.36, 0], [LAND, 1.9], [1, 0]]),
   /** 0..1: how much of the tree has unfolded. */
-  grown: (p: number) => clamp((p - LAND - 0.015) / (1 - LAND - 0.03)),
+  grown: (p: number, suit = false) => { const k = clamp((p - LAND - 0.015) / (1 - LAND - 0.03)); return suit ? clamp((k - 0.5) / 0.5) : k },
+  /** From here on the armour stands at the shore. */
+  stands: LAND - 0.09,
+  /** 0..1: from the whole armour to its face. Nothing moves until the way has really left the shore. */
+  near: (p: number) => smooth((p - LAND - 0.03) / (1 - LAND - 0.07)),
 }

@@ -103,7 +103,9 @@ export function step(s: State, a: Action): [State, Effect[]] {
   if (s.away) switch (a.t) {
     case 'select': case 'toggle': return s.owner ? none : [s, [{ do: 'onward' }]]
     case 'overview': return [s, [{ do: 'skip' }]]
-    case 'hover': case 'cycle': case 'fourth': case 'depart': return none
+    case 'hover': case 'cycle': case 'fourth': return none
+    // Pulling is already travelling. Only somebody who asks for the planet turns round here.
+    case 'depart': if (a.by !== 'ui' && a.by !== 'key') return none
   }
   switch (a.t) {
     case 'hover': {

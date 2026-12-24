@@ -100,9 +100,9 @@ async function wear(f: Form) {
     forms.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f))); faceBtn.hidden = f !== 'suit'
     document.getElementById('sky')!.setAttribute('aria-label', f === 'suit' ? '战甲与记忆' : '记忆树')
   }
-  worn = f; draw(f)
+  worn = f; draw(f); guide()
   // The suit may load slowly: only the last choice is remembered.
-  try { await sky.setForm(f); if (worn === f) localStorage.setItem('form', f) } catch (e) { draw('tree'); throw e }
+  try { await sky.setForm(f); if (worn === f) localStorage.setItem('form', f) } catch (e) { if (worn === f) { worn = 'tree'; draw('tree'); guide() } throw e }
 }
 const backBtn = h('button', { type: 'button', class: 'ghost face', title: '回到星球（P）', 'aria-keyshortcuts': 'P', onclick: () => machine.send({ t: 'depart', by: 'ui' }) }, '回到星球')
 const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
@@ -167,22 +167,25 @@ const camBox = h('div', { class: 'cam', hidden: true }, steps, video, camState, 
 const tip = h('div', { class: 'tip', hidden: true })
 const dropHint = h('div', { class: 'dropping', hidden: true }, '松开，导入这些文件')
 /** The way down: where we are, and the one thing to do next. */
+const skipBtn = h('button', { type: 'button', class: 'ghost', title: 'Esc', onclick: () => machine.send({ t: 'overview' }) })
 const placeName = h('h1', {}, NAME), placeText = h('p', { role: 'status' }), onBtn = h('button', { type: 'button', onclick: () => machine.send({ t: 'select', at: null }) })
 const voyage = h('section', { class: 'voyage', 'aria-label': '前往记忆树' }, placeName, placeText,
-  h('div', { class: 'row' }, onBtn, h('button', { type: 'button', class: 'ghost', title: 'Esc', onclick: () => machine.send({ t: 'overview' }) }, '直接到树下')))
+  h('div', { class: 'row' }, onBtn, skipBtn))
 let stop: 0 | 1 | 2 | null = null
 sky.onway = s => { stop = s; guide() }
 function guide() {
   voyage.classList.toggle('still', stop === 0 || stop === 1); voyage.classList.toggle('shore', stop === 1)
   if (stop !== 0 && stop !== 1) return
   const how = hands.on ? '双手捏住，慢慢拉开' : matchMedia('(pointer: coarse)').matches ? '双指慢慢张开' : '向上滚动滚轮'
-  placeText.textContent = stop ? `种子醒着。${how}，让它长成树。` : `你的记忆长在这颗星球上。${how}，降落到水边。`
-  onBtn.textContent = stop ? '让它生长' : '降落'
+  placeText.textContent = stop ? worn === 'suit' ? `守汐立在岸边。${how}，走到它面前。` : `种子醒着。${how}，让它长成树。` : `你的记忆长在这颗星球上。${how}，降落到水边。`
+  onBtn.textContent = stop ? worn === 'suit' ? '走近它' : '让它生长' : '降落'; skipBtn.textContent = worn === 'suit' ? '直接到面前' : '直接到树下'
 }
 const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn, backBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint, voyage]
+sky.blocks = [tip, talk]
 if (DEMO) {                                        // speech needs the local backend
   callBtn.hidden = mic.hidden = voiceBtn.hidden = true
-  shell.push(h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑')))
+  const note = h('p', { class: 'demo-note' }, '体验版 · 人物与内容均为虚构', h('a', { href: 'https://github.com/diaojz/javis#readme', target: '_blank', rel: 'noopener' }, '安装到自己的电脑'))
+  shell.push(note); sky.blocks.push(note)
 }
 const hands: Hands = new Hands(video, r => pointer.take(r), s => { if (camState.textContent !== s) camState.textContent = s })
 const pointer = new HandPointer(sky, machine, () => hands.cancel())
@@ -343,10 +346,10 @@ function closeDrawer() {
 
 function help() {
   modal('操作方式', h('div', { class: 'help' },
-    h('p', {}, `旅程：从「${NAME}」的轨道出发，放大是降落，到水边再放大，种子就长成记忆树；每次松手都会停在下一站。在树下一直缩小，或按 P，回到星球。Esc 直接到树下。`),
+    h('p', {}, `旅程：从「${NAME}」的轨道出发，放大是降落，到水边再放大，种子就长成记忆树；每次松手都会停在下一站。在树下一直缩小，或按 P，回到星球。Esc 直接到树下。战甲外观走同一条路：先在水边看到整副战甲「守汐」，再放大就走到它面前，只剩面罩。`),
     h('p', {}, '鼠标 / 触屏：拖动旋转并甩出惯性，滚轮或双指缩放，Shift + 拖动转第四维，点树心（战甲版点头盔）展开或收起功能，点精灵选中它、再点一次打开，点主题名走近它。'),
     h('p', {}, '键盘：/ 或 ⌘K / Ctrl+K 打开 AI 搜索，方向键转动，+ / − 缩放，E 展开或收起树心，, / . 切换主题，H 回到总览，[ / ] 选上一条、下一条记忆，Enter 选中，Esc 逐层返回。'),
-    h('p', {}, '外观：顶部「记忆树 / 战甲」随时切换，记忆和功能都一样。战甲版的「换脸」可以上传一张照片，把脸放进面甲里，照片不离开这台电脑。'),
+    h('p', {}, '外观：顶部「记忆树 / 战甲」随时切换，记忆和功能都一样。战甲「守汐」是原创造型，磨损、锈迹和盐渍都是实时画出来的。战甲版的「换脸」可以上传一张照片，把脸放进面甲里，照片不离开这台电脑。'),
     h('p', {}, '手势：移动手来瞄准，拇指和食指捏一下是点击，捏住移动是拖动（空间里旋转，列表里滚动），双手捏住拉开或合拢是缩放。关闭卡片：捏一下卡片外面或「关闭」。')))
 }
 
@@ -373,24 +376,35 @@ sky.onready = () => machine.send({ t: 'ready' })
 sky.ondepart = () => machine.send({ t: 'depart' })
 let tipId: number | null = null
 const chosen = (): Target => machine.state.pick === null ? null : { kind: 'memory', id: machine.state.pick }
+/** Beside the memory, on the side its relatives are not, unless that would cover the name of a topic. */
+function putTip(t: Target, id: number) {
+  const spot = sky.spot(t)
+  if (!spot) return
+  const w = tip.offsetWidth, hi = tip.offsetHeight, right = spot.x + 44, left = spot.x - w - 44, sides = sky.side(id) > 0 ? [right, left] : [left, right]
+  // Names step aside for the tip where there is no room for both; the note and the conversation cannot.
+  const names = sky.words(), fixed = sky.blocks.filter(e => e !== tip && e.checkVisibility({ visibilityProperty: true })).map(e => e.getBoundingClientRect())
+  let best = { x: 12, y: 12, bad: Infinity }
+  const near = [...names, ...fixed].flatMap(r => [r.bottom + 8, r.top - hi - 8]).filter(y => Math.abs(y + hi / 2 - spot.y) < hi / 2 + 110)
+  for (const y0 of [spot.y - 24, spot.y - hi - 16, spot.y + 20, spot.y + 72, ...near]) for (const x0 of sides) {
+    const x = Math.max(12, Math.min(x0, innerWidth - w - 12)), y = Math.max(12, Math.min(y0, innerHeight - hi - 12))
+    const over = (l: number, t: number, r: number, b: number) => Math.max(0, Math.min(x + w, r) - Math.max(x, l)) * Math.max(0, Math.min(y + hi, b) - Math.max(y, t))
+    const sum = (rs: DOMRect[]) => rs.reduce((n, r) => n + over(r.left - 6, r.top - 6, r.right + 6, r.bottom + 6), 0)
+    const bad = sum(names) + 20 * sum(fixed) + 9 * over(spot.x - 20, spot.y - 20, spot.x + 20, spot.y + 20)
+    if (bad < best.bad) best = { x, y, bad }
+  }
+  tip.style.transform = `translate(${best.x}px,${best.y}px)`
+}
 function tooltip(t: Target) {
   const id = t?.kind === 'memory' ? t.id : null
   if (id === null || !ctx.pid) { tipId = null; tip.hidden = true; return }
-  const spot = sky.spot(t)
   const locked = id === machine.state.pick, key = locked ? -1 - id : id     // the same memory reads differently once chosen
   tip.classList.toggle('locked', locked)
-  if (key === tipId && !tip.hidden) return
-  if (spot) {
-    // Beside the memory, on the side its relatives are not.
-    const x = sky.side(id) > 0 ? spot.x + 44 : spot.x - 264 - 44
-    tip.style.transform = `translate(${Math.max(12, Math.min(x < 12 ? spot.x + 44 : x > innerWidth - 276 ? spot.x - 308 : x, innerWidth - 276))}px,${Math.max(12, Math.min(spot.y - 24, innerHeight - 120))}px)`
-  }
   if (key === tipId) return
   tipId = key; tip.hidden = true
   setTimeout(async () => {
     if (tipId !== key) return
     const m = await get<Memory>(`/p/${ctx.pid}/chunk/${id}`).catch(() => null)
-    if (m && tipId === key) { tip.replaceChildren(h('span', { class: 'meta' }, `${KIND[m.kind] ?? m.kind} · ${clock(m.ts)}`), h('span', {}, m.text.slice(0, 90)), locked ? h('b', {}, '已选中 · 再点一次，打开') : ''); tip.hidden = false }
+    if (m && tipId === key) { tip.replaceChildren(h('span', { class: 'meta' }, `${KIND[m.kind] ?? m.kind} · ${clock(m.ts)}`), h('span', {}, m.text.slice(0, 90)), locked ? h('b', {}, '已选中 · 再点一次，打开') : ''); tip.hidden = false; putTip(t!, id) }
   }, 90)
 }
 

@@ -86,6 +86,7 @@ export class Stage {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
     this.gl.toneMapping = THREE.ACESFilmicToneMapping
     this.gl.toneMappingExposure = EXPOSURE
+    this.gl.shadowMap.enabled = true; this.gl.shadowMap.type = THREE.PCFShadowMap
     this.pace = new Pace(this.gl.getContext() as WebGL2RenderingContext, localStorage.getItem('quality') === 'even' ? 'even' : 'max')
     this.pace.onlevel = () => { this.glow.to = LEVELS[this.pace.level].bloom; this.resize() }
     this.planet = new Planet(this.gl, this.tree.u)
@@ -161,7 +162,7 @@ export class Stage {
     if (this.tree.form !== 'suit') return false
     const c = this.mid.copy(ORIGIN), d = c.distanceTo(this.cam.position), s = innerHeight / (2 * Math.tan(this.cam.fov * Math.PI / 360) * d)
     this.project(c)
-    return depth > d && ((x - c.x) / (0.58 * s)) ** 2 + ((y - c.y) / (0.86 * s)) ** 2 < 1
+    return depth > d && ((x - c.x) / (0.64 * s)) ** 2 + ((y - c.y) / (0.94 * s)) ** 2 < 1
   }
   /** Move words that belong to something behind the helmet sideways until none of them lie on it. */
   private beside(x: number, y: number, w: number, depth: number) {
@@ -169,7 +170,7 @@ export class Stage {
     const c = this.mid.copy(ORIGIN), d = c.distanceTo(this.cam.position), s = innerHeight / (2 * Math.tan(this.cam.fov * Math.PI / 360) * d)
     if (depth <= d) return x
     this.project(c)
-    const room = 0.58 * s * Math.sqrt(Math.max(0, 1 - ((y - c.y) / (0.86 * s)) ** 2))
+    const room = 0.64 * s * Math.sqrt(Math.max(0, 1 - ((y - c.y) / (0.94 * s)) ** 2))
     return room && Math.abs(x - c.x) < room + w / 2 + 8 ? c.x + Math.sign(x - c.x || 1) * (room + w / 2 + 8) : x
   }
   private mid = new THREE.Vector3()
@@ -238,7 +239,7 @@ export class Stage {
   /** On to the next place: down to the shore, then let it grow. */
   onward() { if (this.locked) return; this.pace.poke(); this.face(); this.oncue(this.way.dest < LAND ? 'fall' : 'bell'); this.way.onward() }
   /** Away from the tree. `all`: right up into orbit instead of as far as somebody pulls. */
-  depart(all: boolean) { this.told = false; this.over = 0; this.topic = -1; this.zoomed.to = 1; this.face(); this.pace.poke(); this.oncue('close'); if (all) this.way.leave(); else this.way.zoom(1.12) }
+  depart(all: boolean) { if (all && this.way.still && this.way.p === 0) return; this.told = false; this.over = 0; this.topic = -1; this.zoomed.to = 1; this.face(); this.pace.poke(); this.oncue('close'); if (all) this.way.leave(); else this.way.zoom(1.12) }
   private face() { this.homing = true; this.vYaw = this.vPitch = 0; this.goYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = PITCH }
   explode(to: 0 | 1) {
     // The visor of the suit makes its own noise when it moves.
@@ -383,7 +384,9 @@ export class Stage {
     u.uPulse.value += (this.energy - u.uPulse.value) * Math.min(1, dt * 7)
     if (this.begun && this.born < 1) { this.born = Math.min(1, this.born + dt * this.hurry / 4.2); this.pace.poke(800) }
     const p = this.travel(dt), grow = (x: number) => x * (1.35 - 0.35 * x) + 0.2 * smooth((x - 0.92) / 0.08)
-    u.uGrow.value = grow(Math.min(this.born, flight.grown(p)))
+    // Around the armour the memories wait until the eye has come up to the face.
+    const suit = this.tree.form === 'suit' && !!this.suit, grown = flight.grown(p, suit)
+    u.uGrow.value = grow(Math.min(this.born, grown))
     this.tree.group.visible = u.uGrow.value > 0.001
     if (this.born > 0.93 && p > 0.985 && !this.told && this.way.dest === 1 && !this.way.pulling) { this.told = true; this.wave(ORIGIN); this.onready() }
     if (this.pulse) { const q = this.pulse.k.value; u.uWave.value.w = q * 5.2; u.uWaveA.value = this.pulse.power * (1 - q) ** 1.4; if (q >= 1) this.pulse = null }
@@ -402,13 +405,14 @@ export class Stage {
     this.reach(now)
     this.tree.update(dt, this.calm ? 12 : this.time, this.calm, this.wants)
 
-    // The suit is not carried through the air: it comes together where the tree would stand.
-    if (this.tree.form === 'suit') {
-      const there = flight.grown(p) > 0.5
-      if (there && !this.suit!.group.visible) this.suit!.assemble(yaw)
-      this.suit!.group.visible = there
+    // The suit is not carried through the air: it comes together at the shore, whole, and the eye then goes up to its face.
+    this.planet.seeded = !suit
+    if (suit) {
+      const s = this.suit!, there = p > flight.stands
+      if (there && !s.group.visible) s.assemble(yaw)
+      s.group.visible = there; s.near = flight.near(p)
+      if (there) s.update(dt, this.calm, { x: this.lean.x.to, y: this.lean.y.to }, yaw, this.cam)
     }
-    if (this.tree.form === 'suit' && this.suit!.group.visible) this.suit!.update(dt, this.calm, { x: this.lean.x.to, y: this.lean.y.to }, yaw, this.cam)
 
     const spot = (this.ring.material as THREE.ShaderMaterial).uniforms.uA, i = this.hover?.kind === 'memory' ? this.tree.where(this.hover.id) : undefined
     if (i !== undefined) this.tree.at(i, this.ring.position)
@@ -418,9 +422,10 @@ export class Stage {
     this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
     this.planet.u.uRise.value = this.rise
     this.pace.begin()
-    this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, flight.grown(p)) - 0.3) / 0.65), d)
+    this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, grown) - 0.3) / 0.65), d)
     this.planet.draw(this.gl, this.cam)
-    this.planet.reflect(this.gl, this.scene, this.cam, d > 8 && d < 160)
+    // On the way to its face the armour sinks and grows; its reflection would stand beside the head, so it goes out first.
+    this.planet.reflect(this.gl, this.scene, this.cam, d > 8 && d < 160 ? suit ? 1 - smooth(flight.near(p) / 0.12) : 1 : 0)
     this.composer.render(dt); this.pace.end()
     this.place(now)
   }
@@ -500,25 +505,37 @@ export class Stage {
   }
   private refill() { this.labelBox.replaceChildren(...this.isles.map(l => l.el), ...this.names.map(l => l.el)); for (const l of [...this.isles, ...this.names]) l.w = l.el.offsetWidth }
 
-  /** Larger topics choose first. A label needs clear room to appear but only leaves when it really collides,
+  /** Things on the page that topic names make room for. */
+  blocks: HTMLElement[] = []
+  /** Where names stand right now. */
+  words() { return [...this.isles, ...this.names].filter(l => l.on).map(l => l.el.getBoundingClientRect()) }
+  /** The topic somebody walked up to chooses first, then larger ones. A label needs clear room to appear but only leaves when it really collides,
    *  and keeps its state for a moment, so turning never makes it blink. */
   private place(now: number) {
-    const v = this.v, taken: [number, number, number][] = [], { left, right, bottom, top } = this.inset
+    const v = this.v, taken: [number, number, number, number][] = this.blocks.filter(e => e.checkVisibility({ visibilityProperty: true })).map(e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width, r.height] }), { left, right, bottom, top } = this.inset
     const settle = (l: Label, want: boolean, x: number, y: number) => {
       if (want !== l.on && now - l.since > 260) { l.on = want; l.since = now; l.el.classList.toggle('off', !want); l.el.tabIndex = want ? 0 : -1 }
       if (l.on || now - l.since < 400) l.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`
-      if (l.on) taken.push([x, y, l.w])
+      if (l.on) taken.push([x, y, l.w, 20])
     }
-    const free = (l: Label, x: number, y: number) => { const pad = l.on ? -4 : 12; return !taken.some(([a, b, w]) => Math.abs(a - x) < (w + l.w) / 2 + pad && Math.abs(b - y) < 24 + pad) }
+    const free = (l: Label, x: number, y: number) => { const pad = l.on ? -4 : 12; return !taken.some(([a, b, w, h]) => Math.abs(a - x) < (w + l.w) / 2 + pad && Math.abs(b - y) < h / 2 + 14 + pad) }
     const inside = (l: Label, x: number, y: number) => { const p = l.on ? 0 : 10; return x - l.w / 2 > left + p && x + l.w / 2 < innerWidth - right - p && y > top + 24 + p && y < innerHeight - bottom - 24 - p }
     const open = this.tree.apart.x
     this.names.forEach((l, i) => { this.project(this.tree.anchor(i, v)); v.y += 52 / Math.max(0.6, this.zoomed.x); settle(l, open > 0.6 && v.z < 1 && inside(l, v.x, v.y), v.x, v.y) })
-    const cs = this.tree.data.clusters, order = cs.map((c, i) => ({ i, n: c.count })).sort((a, b) => b.n - a.n)
+    const cs = this.tree.data.clusters, order = cs.map((c, i) => ({ i, n: c.count })).sort((a, b) => +(b.i === this.topic) - +(a.i === this.topic) || b.n - a.n)
     for (const { i } of order) {
       const l = this.isles[i], h = this.tree.homes[i]
       if (!l || !h) continue
       this.project(v.set(h.x, Math.max(GROUND + 0.1, h.y - this.tree.sizes[i] * 0.66 - 0.16), h.z))
-      const y = v.y, z = v.z, depth = Math.hypot(h.x - this.cam.position.x, h.y - this.cam.position.y, h.z - this.cam.position.z), hidden = this.covered(v.x, y, depth), x = this.beside(v.x, y, l.w, depth)
+      const z = v.z
+      let y = v.y
+      if (i === this.topic) {
+        // Its name always shows: at the edge of the free space when its own place lies outside.
+        const half = l.w / 2 + 12
+        v.x = clamp(v.x, left + half, Math.max(left + half, innerWidth - right - half)); y = clamp(y, top + 36, Math.max(top + 36, innerHeight - bottom - 36))
+        for (const [a, b, w, high] of taken) if (Math.abs(a - v.x) < (w + l.w) / 2 + 12 && Math.abs(b - y) < high / 2 + 28) y = b > innerHeight / 2 ? b - high / 2 - 28 : b + high / 2 + 28
+      }
+      const depth = Math.hypot(h.x - this.cam.position.x, h.y - this.cam.position.y, h.z - this.cam.position.z), hidden = this.covered(v.x, y, depth), x = this.beside(v.x, y, l.w, depth)
       settle(l, z < 1 && !hidden && open < 0.4 && this.told && inside(l, x, y) && free(l, x, y), x, y)
     }
   }

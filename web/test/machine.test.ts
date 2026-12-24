@@ -44,7 +44,14 @@ test('pulling away from the tree keeps the hold; an open panel stops a pull but 
   const [up, all] = step(panel, { t: 'depart', by: 'ui' })
   assert.deepEqual([up.panel, up.away, all.at(-1)], ['', true, { do: 'depart', all: true }])
   assert.ok(names(all).includes('hide'))
-  assert.deepEqual(step(START, { t: 'depart', by: 'key' }), [START, []])
+})
+
+test('asking for the planet works at every point of the way, pulling does not', () => {
+  const [s, fx] = step(START, { t: 'depart', by: 'key' })
+  assert.deepEqual([s, fx.at(-1)], [START, { do: 'depart', all: true }])
+  const [up, all] = step({ ...START, panel: 'timeline', lit: true }, { t: 'depart', by: 'ui' })
+  assert.deepEqual([up, names(all).includes('hide'), names(all).includes('dark')], [START, true, true])
+  assert.deepEqual(step(START, { t: 'depart' }), [START, []])
 })
 
 test('parts cannot be hovered or selected while the heart is closed', () => {

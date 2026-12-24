@@ -127,6 +127,8 @@ export class Planet {
   readonly u: Record<string, THREE.IUniform>
   private back: THREE.Mesh
   private seed: THREE.Mesh
+  /** Whether the seed waits at the shore, or somebody else stands there. */
+  set seeded(v: boolean) { this.seed.visible = v }
   /** Where the ground is in every pixel (place and pixel size), then what it looks like. The relief is drawn over itself many times, but lit only once. */
   private spots = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthTexture: new THREE.DepthTexture(2, 2, THREE.FloatType) })
   private view = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false })
@@ -138,6 +140,7 @@ export class Planet {
   private light = new THREE.Scene()
   private mirror = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
   private eye = new THREE.PerspectiveCamera()
+  private cutter = new THREE.Vector4(); private corner = new THREE.Vector4(); private turned = new THREE.Matrix4()
   private flip = new THREE.Matrix4().set(1, 0, 0, 0, 0, -1, 0, 2 * SEA, 0, 0, 1, 0, 0, 0, 0, 1)
 
   constructor(gl: THREE.WebGLRenderer, tree: { uHue: THREE.IUniform; uHue2: THREE.IUniform; uGrow: THREE.IUniform; uGlow: THREE.IUniform; uPulse: THREE.IUniform; uFocus: THREE.IUniform }) {
@@ -242,13 +245,19 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
     gl.setRenderTarget(old); gl.setClearColor(c, a)
   }
   /** The tree upside down, as the water sees it. Only drawn while there is water to see it in. */
-  reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, on: boolean) {
-    this.u.uMirrorA.value = on ? 1 : 0
-    if (!on) return
+  reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, strength: number) {
+    this.u.uMirrorA.value = strength
+    if (strength <= 0) return
     const e = this.eye
     e.matrixWorld.multiplyMatrices(this.flip, cam.matrixWorld); e.matrixWorldInverse.multiplyMatrices(cam.matrixWorldInverse, this.flip)
     // Left and right are swapped as well, or every front would count as a back. The water swaps them once more.
     e.projectionMatrix.copy(cam.projectionMatrix); for (const i of [0, 4, 8, 12]) e.projectionMatrix.elements[i] *= -1
+    e.projectionMatrixInverse.copy(e.projectionMatrix).invert()
+    // What is under water has no reflection. Left in, it would stand on the far water as a ghost. So the near plane is laid into the sea (after Lengyel).
+    const c = this.cutter.set(0, 1, 0, -SEA).applyMatrix4(this.turned.copy(e.matrixWorld).transpose()), m = e.projectionMatrix.elements
+    const q = this.corner.copy(c).applyMatrix4(this.turned.copy(e.projectionMatrixInverse).transpose())
+    q.set(Math.sign(q.x), Math.sign(q.y), 1, 1).applyMatrix4(e.projectionMatrixInverse)
+    c.multiplyScalar(2 / c.dot(q)); m[2] = c.x - m[3]; m[6] = c.y - m[7]; m[10] = c.z - m[11]; m[14] = c.w - m[15]
     e.projectionMatrixInverse.copy(e.projectionMatrix).invert()
     this.back.visible = false
     const old = gl.getRenderTarget()
@@ -297,7 +306,7 @@ void main(){
     // Sunlight on a rough sea.
     float ro=mix(0.10,0.26,smoothstep(0.0,60.0,foot)); vec3 hv=normalize(SUN-d); float nh=max(0.0,dot(n,hv)), a2=ro*ro*ro*ro, dd=nh*nh*(a2-1.0)+1.0; sea+=sun*(0.02+0.98*pow(1.0-max(0.0,dot(hv,-d)),5.0))*a2/(3.1416*dd*dd)*0.25*smoothstep(-0.03,0.05,mu)/max(0.12,dot(n,-d));
     sea=mix(sea,back,F);
-    if(uMirrorA>0.0){ vec2 uv=gl_FragCoord.xy/uRes, off=(W-n).xz; uv.x=1.0-uv.x; vec2 sh=vec2(off.x*0.55,-abs(off.y)*0.9-off.y*0.4)*min(1.0,9.0/far); float lod=clamp(blur*18.0,0.0,4.0); vec3 m=textureLod(uMirror,uv+sh,lod).rgb*0.5+textureLod(uMirror,uv+sh*1.9,lod+1.0).rgb*0.5; sea+=m*clamp(F*1.5+0.10,0.0,0.85)*smoothstep(90.0,30.0,r); }
+    if(uMirrorA>0.0){ vec2 uv=gl_FragCoord.xy/uRes, off=(W-n).xz; uv.x=1.0-uv.x; vec2 sh=vec2(off.x*0.55,-abs(off.y)*0.9-off.y*0.4)*min(1.0,9.0/far); float lod=clamp(blur*18.0,0.0,4.0); vec3 m=textureLod(uMirror,uv+sh,lod).rgb*0.5+textureLod(uMirror,uv+sh*1.9,lod+1.0).rgb*0.5; sea+=m*clamp(F*1.5+0.10,0.0,0.85)*smoothstep(90.0,30.0,r)*uMirrorA; }
     sea+=uHue*shine*0.10*exp(-r*0.16)*exp(min(h,0.0)*0.5);
     // Life in the shallows, brighter where the water moves.
     float shore=exp(min(h,0.0)*1.1); sea+=mix(uHue2,uHue,0.6)*night*(web*0.028*shore+shore*0.006*smoothstep(4.0,40.0,r))*(1.0-0.6*uFocus);
