@@ -39,7 +39,7 @@ sky.oncue = (k, tune) => sfx.play(k, tune)
 const speaker = new Speaker(), hud = new Hud(document.getElementById('hud')!)
 const energy = (v: number) => { sky.setEnergy(v); if (!rec && !answering) sky.setVoice(v > 0.02 ? 'speak' : 'idle') }
 const stageVoice = (v: Parameters<Stage['setVoice']>[0]) => sky.setVoice(v)
-let drawnPid = '', mode: Mode = 'jarvis', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panelArg: string | undefined, drawnPanel = '', panelTurn = 0
+let drawnPid = '', mode: Mode = DEMO ? 'jarvis' : 'twin', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panelArg: string | undefined, drawnPanel = '', panelTurn = 0
 let answering: AbortController | null = null, rec: Recording | null = null, pollTimer = 0, stale = false
 
 const ctx: Ctx = {
