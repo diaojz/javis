@@ -38,7 +38,7 @@ vec3 at(float t){
   r+=seek*(0.6+0.4*sin(uTime*7.0+s.x*40.0));
   r+=held*0.028*s.z*tight*smoothstep(0.90,1.0,t);                               // and curl around what they found
   vec3 p=a.xyz+d*t+(u*cos(ang)+v*sin(ang))*r;
-  if(uForm>0.5) return a.xyz+d*t+(u*cos(ang)+v*sin(ang))*r*0.3;       // around the helmet: straight, thin, technical
+  if(uForm>0.5) return a.xyz+d*t+(u*cos(ang)+v*sin(ang))*r*0.3;       // around the head of 守汐: straight, thin, technical
   p.y-=body*0.16*len*(1.0-0.4*held); p+=v*body*(fract(s.y*7.7)-0.5)*0.45*len+u*body*0.05*len*sin(uTime*0.9+s.y*31.0);
   return p; }
 void main(){ float t=position.x*a.w; vec3 p=at(t), q=at(t+0.012);

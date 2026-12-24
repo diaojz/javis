@@ -1,6 +1,6 @@
 import type { FaceLandmarker } from '@mediapipe/tasks-vision'
 
-/** A face, ready to stand behind the visor. Made in this browser from one photo; the photo itself is not kept, only a small grey cut-out. */
+/** A face, ready to stand behind the open face of 守汐. Made in this browser from one photo; the photo itself is not kept, only a small grey cut-out. */
 export interface Face { /** x, y, z of 468 points: face about 1 wide, looking at +z, eyes at y = 0. */ pos: number[]; /** Where each point is in `img`, y up. */ uv: number[]; tri: number[]; /** 0 on the outline, 1 inside. */ edge: number[]; img: string }
 export type Look = 'holo' | 'gold'
 interface P { x: number; y: number; z: number }

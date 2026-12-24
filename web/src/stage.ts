@@ -14,7 +14,7 @@ import { ORIGIN, Tree } from './tree'
 import type { Form, Voice } from './tree'
 import type { Face, Look } from './face'
 import type { Cue, Tune } from './sfx'
-import type { Suit } from './suit'
+import type { Being } from './being'
 import { Planet, RADIUS, SEA } from './planet'
 import { flight, LAND, Voyage } from './voyage'
 
@@ -129,19 +129,19 @@ export class Stage {
     this.pace.poke(5000)
     this.onlit(false)
   }
-  /** The same memories around a helmet instead of in a tree, and back. What is lit stays lit. */
+  /** The same memories around the head of 守汐 instead of in a tree, and back. What is lit stays lit. */
   async setForm(f: Form) {
     this.want = f
-    if (f === 'suit' && !this.suit) {
-      const { Suit } = await import('./suit'), s = this.suit ?? new Suit(this.tree, this.gl)
-      this.suit = s
-      try { await s.ready } catch { this.suit = null; this.want = 'tree'; throw new Error('战甲模型加载失败，刷新页面再试') }
+    if (f === 'suit' && !this.being) {
+      const { Being } = await import('./being'), s = this.being ?? new Being(this.tree, this.gl)
+      this.being = s
+      try { await s.ready } catch { this.being = null; this.want = 'tree'; throw new Error('守汐没能出现，刷新页面再试') }
       s.setVoice(this.voice); s.setFace(...this.mask); s.up = this.visorUp; s.oncue = (k, tune) => this.oncue(k, tune)
     }
     if (this.want !== f || this.tree.form === f) return           // changed again while loading
     const t = this.tree, u = t.u, lit = u.uFocus.value > 0.5 || this.tween.some(x => x.u === u.uFocus && x.to === 1) ? t.data.points.filter((_, i) => t.hot[i]).map(p => p[0]) : []
-    t.form = f; this.scene.remove(this.suit!.group)
-    if (f === 'suit') { this.scene.add(this.suit!.group); this.suit!.assemble(this.yaw) } else this.oncue('bloom')
+    t.form = f; this.scene.remove(this.being!.group)
+    if (f === 'suit') { this.scene.add(this.being!.group); this.being!.assemble(this.yaw) } else this.oncue('bloom')
     if (this.begun) {
       t.load(t.data, this.hue); this.close = []; this.screenAt = -1e9
       this.stop(u.uFocus, 0)
@@ -151,26 +151,26 @@ export class Stage {
     }
     this.pace.poke(5000)
   }
-  private suit: Suit | null = null
+  private being: Being | null = null
   private want: Form = 'tree'
   private mask: [Face | null, Look] = [null, 'holo']
   private visorUp = false
-  setFace(f: Face | null, look: Look) { this.mask = [f, look]; this.suit?.setFace(f, look); this.pace.poke(2000) }
-  setVisor(up: boolean) { this.visorUp = up; if (this.suit) this.suit.up = up; this.pace.poke(2500) }
-  /** Is this place on the screen covered by the helmet? `depth`: how far away it is. */
+  setFace(f: Face | null, look: Look) { this.mask = [f, look]; this.being?.setFace(f, look); this.pace.poke(2000) }
+  setVisor(up: boolean) { this.visorUp = up; if (this.being) this.being.up = up; this.pace.poke(2500) }
+  /** Is this place on the screen covered by the head? `depth`: how far away it is. */
   private covered(x: number, y: number, depth = Infinity) {
     if (this.tree.form !== 'suit') return false
     const c = this.mid.copy(ORIGIN), d = c.distanceTo(this.cam.position), s = innerHeight / (2 * Math.tan(this.cam.fov * Math.PI / 360) * d)
     this.project(c)
-    return depth > d && ((x - c.x) / (0.64 * s)) ** 2 + ((y - c.y) / (0.94 * s)) ** 2 < 1
+    return depth > d && ((x - c.x) / (0.56 * s)) ** 2 + ((y - c.y) / (0.84 * s)) ** 2 < 1
   }
-  /** Move words that belong to something behind the helmet sideways until none of them lie on it. */
+  /** Move words that belong to something behind the head sideways until none of them lie on it. */
   private beside(x: number, y: number, w: number, depth: number) {
     if (this.tree.form !== 'suit') return x
     const c = this.mid.copy(ORIGIN), d = c.distanceTo(this.cam.position), s = innerHeight / (2 * Math.tan(this.cam.fov * Math.PI / 360) * d)
     if (depth <= d) return x
     this.project(c)
-    const room = 0.64 * s * Math.sqrt(Math.max(0, 1 - ((y - c.y) / (0.94 * s)) ** 2))
+    const room = 0.56 * s * Math.sqrt(Math.max(0, 1 - ((y - c.y) / (0.84 * s)) ** 2))
     return room && Math.abs(x - c.x) < room + w / 2 + 8 ? c.x + Math.sign(x - c.x || 1) * (room + w / 2 + 8) : x
   }
   private mid = new THREE.Vector3()
@@ -198,8 +198,8 @@ export class Stage {
   }
   cluster(c: number) { return this.tree.data.points.filter(p => p[5] === c).map(p => p[0]) }
   between(a: number, b: number) { return this.tree.data.points.filter(p => p[6] != null && p[6] >= a && p[6] < b).map(p => p[0]) }
-  setEnergy(v: number) { this.energy = v; this.tree.setLevel(v); this.suit?.setLevel(v); if (v > 0.02) this.pace.poke(1500) }
-  setVoice(v: Voice) { this.voice = v; this.tree.setVoice(v); this.suit?.setVoice(v); this.pace.poke(v === 'idle' ? 1500 : 60000) }
+  setEnergy(v: number) { this.energy = v; this.tree.setLevel(v); this.being?.setLevel(v); if (v > 0.02) this.pace.poke(1500) }
+  setVoice(v: Voice) { this.voice = v; this.tree.setVoice(v); this.being?.setVoice(v); this.pace.poke(v === 'idle' ? 1500 : 60000) }
   /** A ring of light spreads from here through the whole tree. */
   wave(at: THREE.Vector3, power = 1) {
     if (this.calm) return
@@ -242,7 +242,7 @@ export class Stage {
   depart(all: boolean) { if (all && this.way.still && this.way.p === 0) return; this.told = false; this.over = 0; this.topic = -1; this.zoomed.to = 1; this.face(); this.pace.poke(); this.oncue('close'); if (all) this.way.leave(); else this.way.zoom(1.12) }
   private face() { this.homing = true; this.vYaw = this.vPitch = 0; this.goYaw = Math.round(this.yaw / (2 * Math.PI)) * 2 * Math.PI; this.goPitch = PITCH }
   explode(to: 0 | 1) {
-    // The visor of the suit makes its own noise when it moves.
+    // The face of 守汐 makes its own noise when it moves.
     if (this.tree.apart.to !== to) { this.wave(ORIGIN, 0.8); if (this.tree.form === 'tree') this.oncue(to ? 'open' : 'close') }
     this.pace.poke(); this.tree.apart.w = 5.6; this.tree.apart.to = to; this.vm.x = this.vm.y = 0; if (!to) { this.mYaw.to = Math.round(this.mYaw.x / (2 * Math.PI)) * 2 * Math.PI; this.mPitch.to = 0 }
   }
@@ -277,7 +277,7 @@ export class Stage {
   private look(age: number) {
     const now = performance.now()
     if (now - this.screenAt > age) { this.screenAt = now; this.tree.project(this.vp.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse), innerWidth, innerHeight, this.screen)
-      // Nobody can point at what is behind the helmet.
+      // Nobody can point at what is behind the head.
       if (this.tree.form === 'suit') for (let i = 0, s = this.screen; i < s.length; i += 3) if (s[i + 2] > 0 && this.covered(s[i], s[i + 1], s[i + 2])) s[i + 2] = 0
     }
     return this.screen
@@ -384,8 +384,8 @@ export class Stage {
     u.uPulse.value += (this.energy - u.uPulse.value) * Math.min(1, dt * 7)
     if (this.begun && this.born < 1) { this.born = Math.min(1, this.born + dt * this.hurry / 4.2); this.pace.poke(800) }
     const p = this.travel(dt), grow = (x: number) => x * (1.35 - 0.35 * x) + 0.2 * smooth((x - 0.92) / 0.08)
-    // Around the armour the memories wait until the eye has come up to the face.
-    const suit = this.tree.form === 'suit' && !!this.suit, grown = flight.grown(p, suit)
+    // Around 守汐 the memories wait until the eye has come up to the face.
+    const suit = this.tree.form === 'suit' && !!this.being, grown = flight.grown(p, suit)
     u.uGrow.value = grow(Math.min(this.born, grown))
     this.tree.group.visible = u.uGrow.value > 0.001
     if (this.born > 0.93 && p > 0.985 && !this.told && this.way.dest === 1 && !this.way.pulling) { this.told = true; this.wave(ORIGIN); this.onready() }
@@ -405,10 +405,10 @@ export class Stage {
     this.reach(now)
     this.tree.update(dt, this.calm ? 12 : this.time, this.calm, this.wants)
 
-    // The suit is not carried through the air: it comes together at the shore, whole, and the eye then goes up to its face.
+    // 守汐 is not carried through the air: it gathers at the shore, whole, and the eye then goes up to its face.
     this.planet.seeded = !suit; if (!suit) this.planet.u.uWet.value = 0
     if (suit) {
-      const s = this.suit!, there = p > flight.stands
+      const s = this.being!, there = p > flight.stands
       if (there && !s.group.visible) s.assemble(yaw)
       s.group.visible = there; s.near = flight.near(p)
       this.planet.u.uWet.value = there ? 1 - smooth(s.near / 0.5) : 0
@@ -425,7 +425,7 @@ export class Stage {
     this.pace.begin()
     this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, grown) - 0.3) / 0.65), d)
     this.planet.draw(this.gl, this.cam)
-    // On the way to its face the armour sinks and grows; its reflection would stand beside the head, so it goes out first.
+    // On the way to its face the figure sinks and grows; its reflection would stand beside the head, so it goes out first.
     this.planet.reflect(this.gl, this.scene, this.cam, d > 8 && d < 160 ? suit ? 1 - smooth(flight.near(p) / 0.12) : 1 : 0)
     this.composer.render(dt); this.pace.end()
     this.place(now)

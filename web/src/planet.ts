@@ -293,7 +293,7 @@ void main(){
     float s=max(0.0,dot(N,SUN)); col=c*(sun*s*0.32+sky*(0.55+0.45*dot(N,n)));
     col+=c*uHue*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
     float grows=smoothstep(0.0,0.6,h)*smoothstep(0.75,0.35,high); col+=mix(uHue,uHue2,mix1)*web*grows*night*(0.055+0.30*exp(-r/330.0))*smoothstep(5.0,40.0,r)*(1.0-0.6*uFocus);
-    // Where the armour stands the tide has just left: a film of water on the sand, whole around the feet, in patches further out.
+    // Where 守汐 hangs over the shore the tide has just left: a film of water on the sand, whole underneath, in patches further out.
     if(uWet*uMirrorA>0.0&&r<8.0){ vec4 a=nd(vQ*1.1+5.0), b=nd(vQ*4.3+vec3(uTime*0.10,0.0,uTime*0.07)); float film=uWet*uMirrorA*smoothstep(7.5,2.5,r+(a.x-0.5)*3.0);
       vec3 g=vec3(a.y,0.0,a.w)*0.010+vec3(b.y,0.0,b.w)*0.007, W=normalize(n-g), v=reflect(d,W); v=normalize(v+n*max(0.0,0.02-dot(v,n))); float F=0.02+0.98*pow(1.0-max(dot(W,-d),0.0),5.0);
       vec3 t, back=air(vW+n*0.4,v,1e9,8,t); vec2 uv=gl_FragCoord.xy/uRes; uv.x=1.0-uv.x; uv+=vec2(-g.x*0.55,-abs(g.z)*0.9)*min(1.0,9.0/far);

@@ -1,6 +1,6 @@
 /** Every sound is made here from oscillators and noise: nothing is sampled, nothing is downloaded.
- *  The suit is metal, motors and current. The tree is breath, wood and bells, always in one pentatonic scale. */
-export type Cue = 'assemble' | 'plate' | 'lock' | 'power' | 'visor-up' | 'visor-down' | 'blip' | 'scan'
+ *  守汐 is glass, porcelain and breath. The tree is breath, wood and bells, always in one pentatonic scale. */
+export type Cue = 'assemble' | 'power' | 'visor-up' | 'visor-down' | 'blip' | 'scan'
   | 'fall' | 'grow' | 'bloom' | 'open' | 'close' | 'bell' | 'recall'
 /** `pan`: -1 left .. 1 right. `n`: which one, so that the same memory always rings the same note. */
 export interface Tune { pan?: number; n?: number }
@@ -30,32 +30,22 @@ export class Synth {
   cue(k: Cue, { pan = 0, n = 0 }: Tune = {}, t = this.c.currentTime + 0.005) {
     switch (k) {
       case 'assemble':
-        this.air(t, 1.15, 0.2, 260, 2600, 0.9, { attack: 0.75, wet: 0.25 })
-        this.motor(t, 0.95, 70, 210, 0.13)
-        this.tone(t, 1.2, 0.2, 38, { to: 74, attack: 0.8 })
-        break
-      case 'plate':
-        this.motor(t, 0.09, 320, 190, 0.07, pan)
-        this.metal(t, 0.34, 620 + n * 95, 0.2, pan)
-        this.tone(t, 0.13, 0.3, 170 - n * 8, { to: 62, pan })
-        break
-      case 'lock':
-        this.tone(t, 0.42, 0.6, 128, { to: 38 }); this.metal(t, 0.7, 410, 0.26, 0, 0.45); this.metal(t + 0.055, 0.25, 980, 0.12)
-        this.air(t + 0.08, 0.5, 0.09, 5200, 2400, 0.8, { attack: 0.02, wet: 0.2 })
+        // Many thin leaves touching on their way up.
+        this.air(t, 1.9, 0.08, 500, 3600, 0.9, { attack: 1.1, wet: 0.45 }); this.tone(t, 2.0, 0.14, 55, { to: 110, attack: 1.0, wet: 0.3 })
+        for (let i = 0; i < 14; i++) this.tone(t + 0.15 + i * 0.115, 0.5, 0.035 + i * 0.001, [440, 660, 880, 990, 1320][i % 5] * (i > 8 ? 2 : 1), { pan: i % 2 ? 0.35 : -0.35, wet: 0.55 })
         break
       case 'power':
-        // Current rises, then settles into a steady open fifth.
-        this.tone(t, 1.0, 0.13, 110, { type: 'sawtooth', to: 440, attack: 0.55, low: 1500, wet: 0.3 })
-        for (const [f, g] of [[110, 0.16], [165, 0.11], [330, 0.05], [660, 0.022]]) this.tone(t + 0.3, 1.9, g, f, { attack: 0.35, wet: 0.45 })
-        this.air(t + 0.1, 0.7, 0.05, 1800, 7500, 2, { attack: 0.45, wet: 0.4 })
+        // It wakes: an open fifth, softly.
+        for (const [f, g] of [[110, 0.13], [165, 0.10], [330, 0.05], [660, 0.025], [990, 0.012]]) this.tone(t, 2.2, g, f, { attack: 0.4, wet: 0.5 })
+        this.air(t, 0.9, 0.03, 1800, 6000, 2, { attack: 0.5, wet: 0.45 })
         break
       case 'visor-up':
-        this.metal(t, 0.12, 1250, 0.13); this.air(t + 0.02, 0.35, 0.08, 4600, 2200, 0.8, { attack: 0.02 })
-        this.motor(t + 0.06, 0.48, 150, 380, 0.13); this.metal(t + 0.56, 0.22, 860, 0.11); this.tone(t + 0.56, 0.12, 0.2, 140, { to: 70 })
+        this.air(t, 0.7, 0.06, 1400, 5200, 0.9, { attack: 0.25, wet: 0.35 })
+        for (let i = 0; i < 5; i++) this.tone(t + i * 0.06, 0.6, 0.05, [660, 880, 990, 1320, 1760][i], { pan: (i - 2) * 0.15, wet: 0.5 })
         break
       case 'visor-down':
-        this.motor(t, 0.42, 360, 140, 0.13)
-        this.metal(t + 0.42, 0.45, 520, 0.2, 0, 0.35); this.tone(t + 0.42, 0.26, 0.42, 130, { to: 45 })
+        this.air(t, 0.6, 0.05, 4200, 1100, 0.9, { attack: 0.1, wet: 0.3 })
+        for (let i = 0; i < 5; i++) this.tone(t + i * 0.06, 0.5, 0.045, [1760, 1320, 990, 880, 660][i], { pan: (2 - i) * 0.15, wet: 0.5 })
         break
       case 'blip': this.tone(t, 0.07, 0.17, 1180, { type: 'triangle', to: 1560, pan }); this.tone(t + 0.06, 0.12, 0.13, 1760, { pan, wet: 0.35 }); break
       case 'scan':
@@ -110,21 +100,6 @@ export class Synth {
     s.buffer = this.hiss; s.loop = true
     b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(to, t + d)
     s.connect(b).connect(g); this.to(g, pan, wet); s.start(t, Math.random()); s.stop(t + d + 0.02)
-  }
-  /** A small servo: a buzzing tone through a narrow band, with the teeth of its gears on top. */
-  private motor(t: number, d: number, f: number, to: number, gain: number, pan = 0) {
-    const o = this.c.createOscillator(), teeth = this.c.createOscillator(), depth = this.c.createGain(), b = this.c.createBiquadFilter(), g = this.c.createGain()
-    o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + d)
-    teeth.frequency.setValueAtTime(f / 5, t); teeth.frequency.linearRampToValueAtTime(to / 5, t + d); depth.gain.value = f * 0.09; teeth.connect(depth).connect(o.frequency)
-    b.type = 'bandpass'; b.Q.value = 1.6; b.frequency.setValueAtTime(f * 4, t); b.frequency.exponentialRampToValueAtTime(to * 4, t + d)
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + Math.min(0.05, d * 0.3)); g.gain.setValueAtTime(gain, t + d * 0.8); g.gain.linearRampToValueAtTime(0.0001, t + d)
-    o.connect(b).connect(g); this.to(g, pan, 0.15)
-    for (const x of [o, teeth]) { x.start(t); x.stop(t + d + 0.02) }
-  }
-  /** Struck plate: partials that do not fit together, the higher ones gone sooner. */
-  private metal(t: number, d: number, f: number, gain: number, pan = 0, wet = 0.22) {
-    ;[1, 1.51, 2.27, 2.93, 4.18, 5.43].forEach((r, i) => this.tone(t, d / (1 + i * 0.45), gain / (1.6 + i), f * r, { attack: 0.001, pan, wet }))
-    this.air(t, 0.03, gain * 0.9, 3800, 2600, 0.7, { attack: 0.001, pan })
   }
   private bell(t: number, step: number, gain: number, pan = 0, d = 1.5) {
     const f = pitch(step)
