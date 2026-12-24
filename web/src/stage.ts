@@ -406,11 +406,12 @@ export class Stage {
     this.tree.update(dt, this.calm ? 12 : this.time, this.calm, this.wants)
 
     // The suit is not carried through the air: it comes together at the shore, whole, and the eye then goes up to its face.
-    this.planet.seeded = !suit
+    this.planet.seeded = !suit; if (!suit) this.planet.u.uWet.value = 0
     if (suit) {
       const s = this.suit!, there = p > flight.stands
       if (there && !s.group.visible) s.assemble(yaw)
       s.group.visible = there; s.near = flight.near(p)
+      this.planet.u.uWet.value = there ? 1 - smooth(s.near / 0.5) : 0
       if (there) s.update(dt, this.calm, { x: this.lean.x.to, y: this.lean.y.to }, yaw, this.cam)
     }
 

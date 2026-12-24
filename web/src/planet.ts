@@ -146,7 +146,7 @@ export class Planet {
   constructor(gl: THREE.WebGLRenderer, tree: { uHue: THREE.IUniform; uHue2: THREE.IUniform; uGrow: THREE.IUniform; uGlow: THREE.IUniform; uPulse: THREE.IUniform; uFocus: THREE.IUniform }) {
     const S = rings(), B = S.length
     this.spots.texture.type = gl.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType
-    this.u = { ...tree, uTime: { value: 0 }, uSky: { value: 1 }, uAlt: { value: 0 }, uStars: { value: 1 }, uGlimmer: { value: 0.001 }, uRise: { value: 0 }, uWay: { value: 0 }, uMirror: { value: this.mirror.texture }, uMirrorA: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uHigh: { value: null }, uNoise: { value: lattice() }, uSpots: { value: this.spots.texture }, uView: { value: this.view.texture }, uDeep: { value: this.spots.depthTexture }, uSoft: { value: 0 }, uLens: { value: this.far[1].texture }, uZ: { value: new THREE.Vector3(0.1, 1, 7) } }
+    this.u = { ...tree, uTime: { value: 0 }, uSky: { value: 1 }, uAlt: { value: 0 }, uStars: { value: 1 }, uGlimmer: { value: 0.001 }, uRise: { value: 0 }, uWay: { value: 0 }, uMirror: { value: this.mirror.texture }, uMirrorA: { value: 0 }, uWet: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uHigh: { value: null }, uNoise: { value: lattice() }, uSpots: { value: this.spots.texture }, uView: { value: this.view.texture }, uDeep: { value: this.spots.depthTexture }, uSoft: { value: 0 }, uLens: { value: this.far[1].texture }, uZ: { value: new THREE.Vector3(0.1, 1, 7) } }
 
     const at = new Float32Array(AROUND * B * 3), ix = new Uint32Array(AROUND * (B - 1) * 6)
     for (let b = 0; b < B; b++) for (let a = 0; a < AROUND; a++) {
@@ -270,7 +270,7 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
 const RAY = 'varying vec3 vD; void main(){ vD=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.0); gl_Position=vec4(position.xy,0.0,1.0); }'
 
 const GROUND_ = /* glsl */`${LAND}${AIR}
-uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWay,uFocus; uniform sampler2D uMirror; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
+uniform float uGrow,uGlow,uPulse,uRise,uMirrorA,uWet,uWay,uFocus; uniform sampler2D uMirror; uniform highp sampler2D uSpots; uniform vec2 uRes; varying vec3 vD;
 /** Threads of light in the ground. All of them lead to one place. */
 float threads(vec3 q, float foot, float r){ float s=0.0, lam=170.0, a=1.0; vec3 p=q+(vec3(ns(q/60.0),ns(q/60.0+7.0),ns(q/60.0+13.0))-0.5)*46.0;
   for(int i=0;i<5;i++){ float seen=smoothstep(2.0,7.0,lam/foot); if(seen<=0.0) break; float n=abs(ns(p/lam+float(i)*4.3)-0.5), wide=max(0.012,foot/lam*1.1); s+=a*seen*exp(-n*n/(wide*wide))*min(1.0,0.012/wide*1.6)*(0.5+0.5*pow(0.5+0.5*sin(r/lam*5.0+uTime*0.5+float(i)),3.0)); a*=0.72; lam*=0.36; p=TURN*p; }
@@ -293,6 +293,11 @@ void main(){
     float s=max(0.0,dot(N,SUN)); col=c*(sun*s*0.32+sky*(0.55+0.45*dot(N,n)));
     col+=c*uHue*shine*7.0*max(0.0,dot(N,lamp/ld)*0.6+0.4)/(0.6+ld*ld);
     float grows=smoothstep(0.0,0.6,h)*smoothstep(0.75,0.35,high); col+=mix(uHue,uHue2,mix1)*web*grows*night*(0.055+0.30*exp(-r/330.0))*smoothstep(5.0,40.0,r)*(1.0-0.6*uFocus);
+    // Where the armour stands the tide has just left: a film of water on the sand, whole around the feet, in patches further out.
+    if(uWet*uMirrorA>0.0&&r<8.0){ vec4 a=nd(vQ*1.1+5.0), b=nd(vQ*4.3+vec3(uTime*0.10,0.0,uTime*0.07)); float film=uWet*uMirrorA*smoothstep(7.5,2.5,r+(a.x-0.5)*3.0);
+      vec3 g=vec3(a.y,0.0,a.w)*0.010+vec3(b.y,0.0,b.w)*0.007, W=normalize(n-g), v=reflect(d,W); v=normalize(v+n*max(0.0,0.02-dot(v,n))); float F=0.02+0.98*pow(1.0-max(dot(W,-d),0.0),5.0);
+      vec3 t, back=air(vW+n*0.4,v,1e9,8,t); vec2 uv=gl_FragCoord.xy/uRes; uv.x=1.0-uv.x; uv+=vec2(-g.x*0.55,-abs(g.z)*0.9)*min(1.0,9.0/far);
+      vec3 m=textureLod(uMirror,uv,0.6).rgb*0.6+textureLod(uMirror,uv,2.2).rgb*0.4; col=mix(col*(1.0-0.45*film),back,F*film*0.8)+m*film*clamp(F*1.5+0.10,0.0,0.85); }
   }
   if(wet>0.0){
     // Waves: a long swell and two finer ones. What is too fine to see from here turns into a softer mirror.
