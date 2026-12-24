@@ -116,7 +116,7 @@ export class Hands {
       : r.far ? '离镜头近一点'
       : r.mode === 'pinch' ? '松开是点击，移动是拖动'
       : r.mode === 'drag' ? '拖动中，松开手指结束'
-      : r.mode === 'zoom' ? '双手拉开放大，合拢缩小'
+      : r.mode === 'zoom' ? '双手拉开放大，合拢缩小，一起移动是旋转'
       : '移动手来瞄准，捏一下点击'
     if (s !== this.speaking) { this.speaking = s; this.onstate(s) }
   }

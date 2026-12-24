@@ -71,17 +71,36 @@ code { font: 12px ui-monospace, monospace; overflow-wrap: anywhere; user-select:
 #labels button.part.near, #labels button.part:hover { border-color: var(--accent); background: hsl(var(--hue) 45% 16% / .75); }
 
 /* A popover, so that it can lie above dialogs. --q: how closed the fingers are. */
-.hand-cursor { position: fixed; inset: 0 auto auto 0; width: 34px; height: 34px; margin: -17px 0 0 -17px; padding: 0; border: 0; background: none; overflow: visible; z-index: 30; pointer-events: none; --q: 0; will-change: transform; }
-.hand-cursor::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--accent); box-shadow: 0 0 0 1px hsl(var(--hue) 40% 4% / .6); opacity: .9; transform: scale(calc(1 - var(--q) * .5)); transition: transform 60ms linear, border-color .12s; }
-.hand-cursor i { position: absolute; left: 14px; top: 14px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.hand-cursor.on::before { border-color: var(--gold); }
-.hand-cursor.held::before { border-color: var(--gold); background: var(--gold); }
-.hand-cursor.lost { opacity: .4; }
-.hand-cursor.lost::before { border-style: dashed; }
+.hand-layer { position: fixed; inset: 0 auto auto 0; width: 0; height: 0; margin: 0; padding: 0; border: 0; background: none; overflow: visible; z-index: 30; pointer-events: none; --q: 0; }
+.hand-layer > * { position: absolute; left: 0; top: 0; will-change: transform; }
+/* Two broken rings around a point of light. Closing the fingers tightens and turns them; pinched, they are one. */
+.hand-cursor { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+.hand-cursor b, .hand-cursor::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); }
+.hand-cursor b { background: conic-gradient(var(--accent) 0 21%, #0000 0 33.3%, var(--accent) 0 54.3%, #0000 0 66.6%, var(--accent) 0 87.6%, #0000 0); -webkit-mask: radial-gradient(closest-side, #0000 calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(closest-side, #0000 calc(100% - 2.5px), #000 calc(100% - 2px)); transform: scale(calc(1 - var(--q) * .5)) rotate(calc(var(--q) * 150deg)); transition: transform 70ms linear; }
+.hand-cursor::before { inset: 8px; background: conic-gradient(#0000 0 8%, var(--accent) 0 42%, #0000 0 58%, var(--accent) 0 92%, #0000 0); -webkit-mask: radial-gradient(closest-side, #0000 calc(100% - 1.5px), #000 calc(100% - 1px)); mask: radial-gradient(closest-side, #0000 calc(100% - 1.5px), #000 calc(100% - 1px)); opacity: .65; animation: orbit 5s linear infinite; }
+.hand-cursor i { position: absolute; left: 19px; top: 19px; width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px hsl(var(--hue) 40% 4% / .6), 0 0 14px 4px var(--accent); transform: scale(calc(1 + var(--q) * .5)); }
+.hand-cursor.on, .hand-cursor.held, .hand-lock { --accent: var(--gold); }
+.hand-cursor.held::before { animation-duration: 1.2s; opacity: 1; }
+.hand-cursor.lost { opacity: .35; }
+/* The corners say what is meant: the rings step back so that the words stay readable. */
+.hand-cursor.on:not(.held) b, .hand-cursor.on:not(.held)::before { opacity: .3; }
+.hand-cursor.on:not(.held) i { transform: scale(.7); box-shadow: 0 0 8px 1px var(--accent); }
 .hand-cursor::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--gold); opacity: 0; }
-.hand-cursor.hit::after { animation: hit .35s ease-out; }
-@keyframes hit { from { opacity: .9; transform: scale(.5); } to { opacity: 0; transform: scale(2); } }
-.hand-over { outline: 2px solid var(--gold) !important; outline-offset: 3px; }
+.hand-cursor.hit::after { animation: hit .4s ease-out; }
+@keyframes hit { from { opacity: .9; transform: scale(.5); } to { opacity: 0; transform: scale(2.2); } }
+@keyframes orbit { to { transform: rotate(-1turn); } }
+.hand-lock i { position: absolute; width: 11px; height: 11px; border: solid var(--accent); border-width: 2px 0 0 2px; border-top-left-radius: 4px; left: 0; top: 0; filter: drop-shadow(0 0 4px var(--accent)); }
+.hand-lock i:nth-child(2) { left: auto; right: 0; transform: rotate(90deg); }
+.hand-lock i:nth-child(3) { left: auto; top: auto; right: 0; bottom: 0; transform: rotate(180deg); }
+.hand-lock i:nth-child(4) { top: auto; bottom: 0; transform: rotate(-90deg); }
+.hand-lock.hit { animation: lock-hit .3s ease-out; }
+@keyframes lock-hit { from { opacity: .2; filter: brightness(2.2); } to { opacity: 1; filter: none; } }
+.hand-beam { height: 2px; margin-top: -1px; transform-origin: 0 50%; background: linear-gradient(90deg, #0000, var(--gold)); opacity: .55; }
+.hand-beam.two { background: linear-gradient(90deg, var(--gold), hsl(var(--hue) 90% 85% / .5), var(--gold)); opacity: .9; box-shadow: 0 0 14px var(--accent); }
+.hand-beam.two::before, .hand-beam.two::after { content: ""; position: absolute; top: -13px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--gold); box-sizing: border-box; box-shadow: 0 0 12px var(--gold); }
+.hand-beam.two::before { left: -14px; } .hand-beam.two::after { right: -14px; }
+.hand-over { outline: 1px solid hsl(var(--hue) 60% 80% / .35) !important; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .hand-cursor::before, .hand-lock.hit { animation: none; } }
 /* A hand is less exact than a mouse: larger targets while it is in use. */
 .hands-on nav button, .hands-on .talk-tab { padding-top: 14px; padding-bottom: 14px; }
 .hands-on .drawer > header button, .hands-on dialog > header button, .hands-on .cam button { min-height: 44px; padding-left: 18px; padding-right: 18px; }

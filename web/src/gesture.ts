@@ -26,6 +26,8 @@ export interface Reading {
   /** How closed the fingers are: 0 open .. 1 pinched. */
   squeeze: number
   cursor: { x: number; y: number } | null
+  /** Where both hands are while they hold the scene between them. */
+  pair?: [{ x: number; y: number }, { x: number; y: number }]
   events: GEvent[]
 }
 
@@ -49,6 +51,10 @@ export const TUNE = {
   /** The same while something is being dragged or zoomed: fast hands blur, and losing hold is worse than waiting. */
   hold: 400,
   far: 0.1,
+  /** What a pinch had to move before it became a drag is given back at this rate (per second), so that nothing sticks at first and nothing jumps. */
+  repay: 14,
+  /** Opening the fingers slows the hand. For a throw, the speed shortly before counts too, as long as the hand kept at least this share of it. */
+  follow: 0.3,
   minCutoff: 3, beta: 16,
   /** A slow hand moves the cursor by only this share, for precision; from `swift` screens per second on, by all of it. */
   fine: 0.5, swift: 0.6,
@@ -110,6 +116,7 @@ export class Recognizer {
   private before = -1
   private aspect = 4 / 3
   private from = { t: 0, x: 0, y: 0 }
+  private owe = { x: 0, y: 0, t: 0 }
   private last = { x: 0, y: 0, d: 0 }
   private pin = { x: 0, y: 0 }
   private path: { t: number; dx: number; dy: number }[] = []
@@ -149,15 +156,21 @@ export class Recognizer {
     if (this.mode === 'zoom') {
       if (both) {
         const d = Math.max(0.02, this.gap(live[0].at, live[1].at))
-        if (!returned) out.push({ t: 'zoom', f: clamp(this.last.d / d, 0.7, 1.4) })
-        this.last.d = d
+        const m = this.middle(live)
+        if (!returned) {
+          out.push({ t: 'zoom', f: clamp(this.last.d / d, 0.7, 1.4) })
+          // Both hands going the same way carry the scene along. One hand going alone only zooms: that much of the middle's movement is its doing.
+          const mx = this.last.x - m.x, my = m.y - this.last.y, way = Math.hypot(mx, my / this.aspect), own = way > 1e-6 ? Math.max(0, way - Math.abs(d - this.last.d) * 0.55) / way : 0
+          if (way * own > 5e-4) { const dx = mx * own / (TUNE.right - TUNE.left), dy = my * own / (TUNE.bottom - TUNE.top); this.path.push({ t, dx, dy }); out.push({ t: 'drag', dx, dy }) }
+        } else this.path = []
+        this.last = { ...m, d }
         return this.view(live, out)
       }
-      out.push({ t: 'release', vx: 0, vy: 0 }); this.mode = 'none'; this.armed = false
+      out.push({ t: 'release', ...this.speed(t) }); this.mode = 'none'; this.armed = false
     } else if (both && this.armed) {
       // The second hand joins: the first pinch was never a click.
       if (this.mode === 'drag') out.push({ t: 'drop' })
-      this.mode = 'zoom'; this.last.d = Math.max(0.02, this.gap(live[0].at, live[1].at))
+      this.mode = 'zoom'; this.last = { ...this.middle(live), d: Math.max(0.02, this.gap(live[0].at, live[1].at)) }; this.path = []
       out.push({ t: 'grab', two: true })
       return this.view(live, out)
     }
@@ -189,10 +202,16 @@ export class Recognizer {
     if (returned) {                                        // carry on from the new place instead of jumping by the distance missed
       this.from.x += p.x - this.last.x; this.from.y += p.y - this.last.y; this.path = []
     } else if (this.mode === 'pinch') {
-      if (this.gap(p, this.from) >= (t - this.from.t < TUNE.brisk ? TUNE.wobble : TUNE.drag) * this.firm) { this.mode = 'drag'; out.push({ t: 'grab', two: false }) }
+      if (this.gap(p, this.from) >= (t - this.from.t < TUNE.brisk ? TUNE.wobble : TUNE.drag) * this.firm) {
+        this.mode = 'drag'; out.push({ t: 'grab', two: false })
+        this.owe = { x: (this.from.x - p.x) / (TUNE.right - TUNE.left), y: (p.y - this.from.y) / (TUNE.bottom - TUNE.top), t }
+      }
     } else {
-      const dx = (this.last.x - p.x) / (TUNE.right - TUNE.left), dy = (p.y - this.last.y) / (TUNE.bottom - TUNE.top)
-      this.pin.x += dx; this.pin.y += dy; this.path.push({ t, dx, dy })
+      let dx = (this.last.x - p.x) / (TUNE.right - TUNE.left), dy = (p.y - this.last.y) / (TUNE.bottom - TUNE.top)
+      this.path.push({ t, dx, dy })                       // a throw goes by the hand alone, not by what is given back
+      const o = this.owe, k = 1 - Math.exp(-(t - o.t) / 1000 * TUNE.repay)
+      dx += o.x * k; dy += o.y * k; o.x -= o.x * k; o.y -= o.y * k; o.t = t
+      this.pin.x += dx; this.pin.y += dy
       out.push({ t: 'drag', dx, dy })
     }
     this.last.x = p.x; this.last.y = p.y
@@ -200,12 +219,17 @@ export class Recognizer {
 
   /** Hand speed over the last moments, in screens per second. Zero when it paused before letting go. */
   private speed(t: number) {
-    const p = this.path.filter(q => t - q.t <= 140)
-    if (p.length < 2) return { vx: 0, vy: 0 }
-    const s = Math.max(0.03, (p[p.length - 1].t - p[0].t) / 1000)
-    return { vx: p.slice(1).reduce((n, q) => n + q.dx, 0) / s, vy: p.slice(1).reduce((n, q) => n + q.dy, 0) / s }
+    const over = (from: number, to: number) => {
+      const p = this.path.filter(q => t - q.t <= from && t - q.t >= to)
+      if (p.length < 2) return { vx: 0, vy: 0 }
+      const s = Math.max(0.03, (p[p.length - 1].t - p[0].t) / 1000)
+      return { vx: p.slice(1).reduce((n, q) => n + q.dx, 0) / s, vy: p.slice(1).reduce((n, q) => n + q.dy, 0) / s }
+    }
+    const now = over(140, 0), was = over(240, 70), a = Math.hypot(now.vx, now.vy), b = Math.hypot(was.vx, was.vy)
+    return b > a && a > b * TUNE.follow && now.vx * was.vx + now.vy * was.vy > 0 ? was : now
   }
 
+  private middle(l: Hand[]) { return { x: (l[0].at.x + l[1].at.x) / 2, y: (l[0].at.y + l[1].at.y) / 2 } }
   private gap(a: P, b: P) { return Math.hypot(a.x - b.x, (a.y - b.y) / this.aspect) }
   /** A little beyond the edges, so that every edge can be reached. */
   private screen(p: P) { return { x: clamp((TUNE.right - p.x) / (TUNE.right - TUNE.left), -0.1, 1.1), y: clamp((p.y - TUNE.top) / (TUNE.bottom - TUNE.top), -0.1, 1.1) } }
@@ -272,6 +296,7 @@ export class Recognizer {
       mode: this.mode, lost, hands: live.length, events, far: live.length > 0 && live.every(x => x.size < TUNE.far),
       squeeze: !h ? 0 : h.pinched ? 1 : clamp((0.9 - h.ratio) / (0.9 - this.pinchIn)),
       cursor: held ? { x: clamp(this.pin.x), y: clamp(this.pin.y) } : h && this.mode === 'point' ? { ...h.cur } : null,
+      ...(this.mode === 'zoom' && live.length > 1 ? { pair: [this.screen(live[0].at), this.screen(live[1].at)] as Reading['pair'] } : {}),
     }
   }
 }

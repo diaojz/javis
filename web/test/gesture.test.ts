@@ -99,9 +99,33 @@ test('two pinches zoom; the hand that lets go last neither clicks nor drags', ()
   const p = new Play().go(200, () => [hand('rest', 0.4, 0.45), hand('rest', 0.6, 0.45)]).go(120, () => [hand('pinch', 0.4, 0.45), hand('rest', 0.6, 0.45)])
     .go(200, () => [hand('pinch', 0.4, 0.45), hand('pinch', 0.6, 0.45)]).go(400, k => [hand('pinch', 0.4 - 0.1 * k, 0.45), hand('pinch', 0.6 + 0.1 * k, 0.45)])
     .go(300, k => [hand('pinch', 0.3 + 0.2 * k, 0.45), hand('rest', 0.7, 0.45)]).go(200, still('rest'))
-  assert.deepEqual(p.names(), ['point', 'down', 'grab', 'zoom', 'release', 'point'])
+  assert.deepEqual(p.names().filter(n => n !== 'drag'), ['point', 'down', 'grab', 'zoom', 'release', 'point'])
+  assert.ok(Math.abs(p.dx()) < 0.01, String(p.dx()))       // the hand that turns back may carry the scene by a hair, not visibly
   const f = p.events.reduce((n, e) => e.t === 'zoom' ? n * e.f : n, 1)
   assert.ok(f > 0.4 && f < 0.65, String(f))
+})
+
+test('two hands moving together turn the scene instead of zooming it, and it coasts on', () => {
+  const both = (x: number) => [hand('pinch', x - 0.1, 0.45), hand('pinch', x + 0.1, 0.45)]
+  const p = new Play().go(200, () => [hand('rest', 0.5, 0.45), hand('rest', 0.7, 0.45)]).go(200, () => both(0.6)).go(300, k => both(0.6 - 0.15 * k)).go(66, () => [hand('rest', 0.35, 0.45), hand('rest', 0.55, 0.45)])
+  const f = p.events.reduce((n, e) => e.t === 'zoom' ? n * e.f : n, 1), r = p.events.find(e => e.t === 'release') as { vx: number }
+  assert.ok(Math.abs(f - 1) < 0.05 && p.dx() > 0.18, JSON.stringify([f, p.dx()])); assert.ok(r.vx > 0.2, String(r.vx))
+})
+
+test('zooming with one hand while the other rests turns nothing', () => {
+  const p = new Play().go(200, () => [hand('rest', 0.4, 0.45), hand('rest', 0.6, 0.45)]).go(200, () => [hand('pinch', 0.4, 0.45), hand('pinch', 0.6, 0.45)]).go(400, k => [hand('pinch', 0.4 - 0.15 * k, 0.45), hand('pinch', 0.6, 0.45)])
+  assert.ok(Math.abs(p.dx()) < 0.02, String(p.dx()))
+})
+
+test('a drag gives back the way it took to begin: the scene ends where the hand ends', () => {
+  const p = new Play().go(300, still('rest', 0.6)).go(150, still('pinch', 0.6)).go(400, k => [hand('pinch', 0.6 - 0.12 * k, 0.45)]).go(500, still('pinch', 0.48))
+  assert.ok(Math.abs(p.dx() - 0.2) < 0.012, String(p.dx()))
+})
+
+test('opening the fingers slows the hand but does not spoil the throw', () => {
+  const p = new Play().go(300, still('rest', 0.7)).go(150, still('pinch', 0.7)).go(300, k => [hand('pinch', 0.7 - 0.2 * k, 0.45)]).go(66, k => [hand('pinch', 0.5 - 0.012 * k, 0.45)]).go(100, still('rest', 0.488))
+  const r = p.events.find(e => e.t === 'release') as { vx: number }
+  assert.ok(r.vx > 0.7, String(r.vx))
 })
 
 test('a short dropout holds still and resumes without a jump; a long one lets go without a click', () => {

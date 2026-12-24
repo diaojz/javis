@@ -1,6 +1,7 @@
 /** Every sound is made here from oscillators and noise: nothing is sampled, nothing is downloaded.
  *  守汐 is glass, porcelain and breath. The tree is breath, wood and bells, always in one pentatonic scale. */
 export type Cue = 'assemble' | 'power' | 'visor-up' | 'visor-down' | 'blip' | 'scan'
+  | 'lock' | 'pinch' | 'grab'
   | 'fall' | 'grow' | 'bloom' | 'open' | 'close' | 'bell' | 'recall'
 /** `pan`: -1 left .. 1 right. `n`: which one, so that the same memory always rings the same note. */
 export interface Tune { pan?: number; n?: number }
@@ -9,7 +10,7 @@ const SCALE = [0, 2, 4, 7, 9], ROOT = 293.66                       // D major pe
 /** The k-th step of the scale; five steps make an octave. */
 export const pitch = (k: number) => ROOT * 2 ** (Math.floor(k / 5) + SCALE[((k % 5) + 5) % 5] / 12)
 /** The least time between two cues of a kind, in seconds, so that sweeping over memories does not become a rattle. */
-const REST: Partial<Record<Cue, number>> = { bell: 0.09, blip: 0.07, recall: 0.8, scan: 0.8, bloom: 0.8, fall: 3, grow: 3, assemble: 0.4, open: 0.25, close: 0.25, 'visor-up': 0.25, 'visor-down': 0.25 }
+const REST: Partial<Record<Cue, number>> = { lock: 0.07, pinch: 0.05, grab: 0.2, bell: 0.09, blip: 0.07, recall: 0.8, scan: 0.8, bloom: 0.8, fall: 3, grow: 3, assemble: 0.4, open: 0.25, close: 0.25, 'visor-up': 0.25, 'visor-down': 0.25 }
 
 interface Tone { type?: OscillatorType; to?: number; attack?: number; pan?: number; wet?: number; low?: number; hold?: number }
 
@@ -29,6 +30,10 @@ export class Synth {
 
   cue(k: Cue, { pan = 0, n = 0 }: Tune = {}, t = this.c.currentTime + 0.005) {
     switch (k) {
+      // The hand feels nothing, so the ear gets it: closing in, touching, taking hold. Barely there on purpose.
+      case 'lock': this.tone(t, 0.05, 0.022, 1760, { attack: 0.002, pan, wet: 0.15 }); break
+      case 'pinch': this.tone(t, 0.09, 0.05, 880, { to: 1320, attack: 0.002, pan, wet: 0.2 }); break
+      case 'grab': this.tone(t, 0.3, 0.06, 147, { to: 220, attack: 0.02, pan, wet: 0.35 }); this.air(t, 0.25, 0.025, 700, 2200, 0.9, { attack: 0.08, pan, wet: 0.3 }); break
       case 'assemble':
         // Many thin leaves touching on their way up.
         this.air(t, 1.9, 0.08, 500, 3600, 0.9, { attack: 1.1, wet: 0.45 }); this.tone(t, 2.0, 0.14, 55, { to: 110, attack: 1.0, wet: 0.3 })
@@ -127,6 +132,7 @@ export class Sfx {
   /** True while nothing may sound. */
   muted: () => boolean = () => false
   private synth: Synth | null = null
+  private at: AudioContext | null = null
   private last = new Map<Cue, number>()
   private missed: Cue | null = null
   private ctx: () => AudioContext
@@ -148,7 +154,7 @@ export class Sfx {
     if (c.state !== 'running') { void c.resume(); if (k !== 'power' && k !== 'bloom') return }
     if (now - (this.last.get(k) ?? -9) < (REST[k] ?? 0)) return
     this.last.set(k, now)
-    if (!this.synth) { this.synth = new Synth(c); this.synth.out.gain.value = LOUD }
+    if (!this.synth || this.at !== c) { this.synth = new Synth(c); this.at = c; this.synth.out.gain.value = LOUD }     // a dead context was replaced
     this.synth.cue(k, tune)
   }
   /** Step back while JARVIS is speaking. */
