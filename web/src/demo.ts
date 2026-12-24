@@ -39,8 +39,18 @@ function find(d: Data, q: string, k: number, kind?: string | null, person?: stri
     .filter(x => x.s > 0).sort((a, b) => b.s - a.s || (b.m.ts ?? 0) - (a.m.ts ?? 0)).slice(0, k).map(x => x.m)
 }
 
+/** The suggested questions share no words with the memories that answer them, so those are named here by a phrase each. */
+const ANSWERS: Record<string, string[]> = {
+  '我这几年最大的变化是什么？': ['从大厂提了离职', '和苏晚搬到一起住了', '把 CEO 交给了', '开始写第一张专辑'],
+  '我答应过自己哪些事还没做到？': ['以后每个月回一次绍兴', '一天最多一杯', '每天早上七点到九点'],
+  '最近在忙什么？': ['写完第七首了', '把 CEO 交给了', '开始写第一张专辑'],
+  '什么事会让你真正开心？': ['我真正喜欢的是调声音', '第一次觉得做的东西真的有用', '向苏晚求婚'],
+  '讲一件你后悔的事': ['这三年陪他的时间加起来不到二十天', '已经一年半没回绍兴'],
+}
+const known = (d: Data, q: string) => (ANSWERS[q.trim()] ?? []).flatMap(p => d.memories.find(m => m.text.includes(p)) ?? [])
+
 function answer(d: Data, text: string, mode: string, signal?: AbortSignal) {
-  const t0 = performance.now(), hits = find(d, text, 5), ms = performance.now() - t0
+  const t0 = performance.now(), named = known(d, text), hits = named.length ? named : find(d, text, 5), ms = performance.now() - t0
   const day = (t: number | null) => t ? new Date(t * 1000).toLocaleDateString('zh-CN') : '日期不详'
   const full = hits.length
     ? '体验版没有接入大模型，先把最相关的记忆找给你：\n' + hits.slice(0, 3).map((m, i) => `\n${day(m.ts)}，${m.text.replace(/\s+/g, ' ').slice(0, 72)}${m.text.length > 72 ? '…' : ''} [${i + 1}]`).join('\n')

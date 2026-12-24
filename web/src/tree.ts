@@ -25,7 +25,7 @@ export class Tree {
   readonly u = {
     uW: { value: V() }, uHue: { value: new THREE.Color() }, uHue2: { value: new THREE.Color() }, uCoral: { value: CORAL }, uDeep: { value: new THREE.Color() },
     uWave: { value: new THREE.Vector4(0, 0, 0, 99) }, uWaveA: { value: 0 }, uView: { value: new THREE.Vector2(1, 1) },
-    uPulse: { value: 0 }, uTime: { value: 0 }, uDist: { value: 7 }, uFade: { value: 1 }, uFocus: { value: 0 }, uArrive: { value: 1 }, uQuery: { value: 2 },
+    uPulse: { value: 0 }, uTime: { value: 0 }, uDist: { value: 7 }, uFade: { value: 1 }, uFocus: { value: 0 }, uCrowd: { value: 1 }, uArrive: { value: 1 }, uQuery: { value: 2 },
     uGrow: { value: 0 }, uApart: { value: 0 }, uOpen: { value: 0 }, uGlow: { value: 1 }, uPx: { value: 1 }, uScale: { value: 1 }, uSpin: { value: 0 }, uMany: { value: 1 }, uSize: { value: 1 }, uForm: { value: 0 },
     uPath: { value: null as THREE.DataTexture | null }, uFibre: { value: null as THREE.DataTexture | null }, uHot: { value: new Float32Array(HOTS) }, uBloom: { value: new THREE.Vector4() }, uPick: { value: -1 }, uPickA: { value: 0 },
   }
@@ -304,12 +304,12 @@ void main(){ float d=length(vP), a=atan(vP.y,vP.x)/6.28318+0.5, g; if(d>1.0) dis
 
   private strand(free: boolean) {
     return this.material(`
-uniform float uPick,uPickA,uMany; attribute vec3 limb,tint; attribute float seed; ${free ? 'attribute vec3 drop;' : 'attribute vec4 p4; attribute vec3 isle; attribute float hot;'} varying float vT,vS,vA,vSeed,vHot,vWave; varying vec3 vC;
+uniform float uPick,uPickA,uMany,uCrowd; attribute vec3 limb,tint; attribute float seed; ${free ? 'attribute vec3 drop;' : 'attribute vec4 p4; attribute vec3 isle; attribute float hot;'} varying float vT,vS,vA,vSeed,vHot,vWave; varying vec3 vC;
 varying float vMe; void main(){ float t=position.x*smoothstep(0.72,1.0,uGrow-seed*0.08), me=${free ? '0.0' : 'float(gl_InstanceID==int(uPick))*uPickA'}; vMe=me; vec3 a=bend(limb);
   ${free ? 'vec3 b=a+drop; float sw=0.05+0.05*seed; b.x+=sw*sin(uTime*0.55+seed*17.0+a.x); b.z+=sw*cos(uTime*0.47+seed*11.0);' : 'vec3 b=star(p4,isle);'}
   vec3 p=hang(a,b,t,seed); gl_Position=ribbon(p,hang(a,b,t+0.02,seed),position.y,${free ? '1.15' : 'mix(1.2,1.9,hot*uFocus)+3.0*me'});
   vT=t; vS=position.y; vSeed=seed; vC=tint; vWave=wave(p); vHot=${free ? '0.0' : 'hot*uArrive*uFocus'};
-  vA=haze(gl_Position.w)*uFade*mix(1.0,${free ? '0.28' : 'mix(0.25,1.6,hot)'},uFocus)*mix(1.0,0.45,uApart)*(1.0-0.35*uPickA*(1.0-me)); ${free ? '' : 'if(max(max(me,hot*uFocus),step(seed,uMany*1.6))<0.02){ vA=0.0; gl_Position=vec4(2.0,2.0,2.0,1.0); }'} }`,
+  vA=haze(gl_Position.w)*uFade*mix(1.0,${free ? '0.28' : 'mix(0.25,1.6*mix(0.4,1.0,uCrowd),hot)'},uFocus)*mix(1.0,0.45,uApart)*(1.0-0.35*uPickA*(1.0-me)); ${free ? '' : 'if(max(max(me,hot*uFocus),step(seed,uMany*1.6))<0.02){ vA=0.0; gl_Position=vec4(2.0,2.0,2.0,1.0); }'} }`,
       `uniform vec3 uHue,uHue2,uCoral; uniform float uTime; varying float vMe,vT,vS,vA,vSeed,vHot,vWave; varying vec3 vC;
 void main(){ float bead=pow(0.5+0.5*cos(6.2832*(vT*${free ? '26.0' : '15.0'}+vSeed*5.0)),7.0), run=pow(fract(vT*0.8-uTime*(0.07+0.06*vSeed)+vSeed*9.0),20.0);
   float lum=${free ? '0.050+bead*0.30*smoothstep(0.12,0.75,vT)*smoothstep(1.0,0.86,vT)+run*0.55' : '0.12+bead*0.16*vT+run*0.9'};
@@ -340,13 +340,13 @@ void main(){ float bead=pow(0.5+0.5*cos(6.2832*(vT*${free ? '26.0' : '15.0'}+vSe
     const n = this.seeds.length, g = new THREE.BufferGeometry(), set = (k: string, a: Float32Array, w: number) => g.setAttribute(k, new THREE.BufferAttribute(a, w))
     set('position', new Float32Array(n * 3), 3); set('p4', this.p4, 4); set('isle', this.isle, 3); set('tint', tint, 3); set('hot', this.hot, 1); set('seed', this.seeds, 1)
     this.put(new THREE.Points(g, this.material(`
-attribute vec4 p4; attribute vec3 isle,tint; attribute float hot,seed; uniform float uSize,uPick,uPickA,uMany; varying vec3 vC; varying float vA,vSeed,vFine,vBlur,vHot;
+attribute vec4 p4; attribute vec3 isle,tint; attribute float hot,seed; uniform float uSize,uPick,uPickA,uMany,uCrowd; varying vec3 vC; varying float vA,vSeed,vFine,vBlur,vHot;
 void main(){ vec3 p=star(p4,isle); vec4 m=modelViewMatrix*vec4(p,1.0); gl_Position=projectionMatrix*m;
   float me=float(gl_VertexID==int(uPick))*uPickA, h=hot*uArrive*uFocus, dim=uFocus*(1.0-hot*uArrive), z=max(-m.z,0.1), wv=wave(p); vBlur=smoothstep(1.3,3.6,abs(z-uDist));
-  float px=uScale*uSize*(2.5+0.9*seed)*mix(1.0,1.75,h)*mix(1.0,0.72,dim)*(1.0+0.35*wv+uPulse*0.22*sin(uTime*3.0+seed*6.3))*(1.0+0.35*vBlur)*(1.0+0.7*me)/z;
+  float px=uScale*uSize*(2.5+0.9*seed)*mix(1.0,mix(0.95,1.75,uCrowd),h)*mix(1.0,0.72,dim)*(1.0+0.35*wv+uPulse*0.22*sin(uTime*3.0+seed*6.3))*(1.0+0.35*vBlur)*(1.0+0.7*me)/z;
   if(uForm>0.5) px*=mix(1.0,0.55,h);                                 // close together around the helmet: smaller, so they stay apart
   float born=smoothstep(0.90,1.0,uGrow-seed*0.05); gl_PointSize=clamp(px*born, 2.0, 170.0); vFine=smoothstep(13.0,30.0,px)*(1.0-0.75*vBlur);
-  vC=mix(tint,mix(uCoral,vec3(1.0),0.15),h); vA=mix(1.0,0.16,dim)*mix(1.0,1.35,h)*(1.0+1.3*wv)*haze(z)*uFade*born*mix(1.0,0.5,uApart)*(1.0-0.45*uPickA*(1.0-me))*(0.85+0.15*sin(uTime*(0.7+seed)+seed*40.0))*mix(pow(uMany,0.72),1.0,max(me,h*smoothstep(0.0,0.3,uMany))); if(uForm>0.5) vA*=mix(1.0,0.36,h); vSeed=seed; vHot=h; }`,
+  vC=mix(tint,mix(uCoral,vec3(1.0),0.15),h); vA=mix(1.0,0.16,dim)*mix(1.0,max(1.35*uCrowd,me),h)*(1.0+1.3*wv)*haze(z)*uFade*born*mix(1.0,0.5,uApart)*(1.0-0.45*uPickA*(1.0-me))*(0.85+0.15*sin(uTime*(0.7+seed)+seed*40.0))*mix(pow(uMany,0.72),1.0,max(me,h*smoothstep(0.0,0.3,uMany))); if(uForm>0.5) vA*=mix(1.0,0.36,h); vSeed=seed; vHot=h; }`,
       `uniform float uTime,uForm; varying vec3 vC; varying float vA,vSeed,vFine,vBlur,vHot;
 void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p); if(d>1.0) discard;
   if(uForm>0.5){ float e=fwidth(d)*1.3, q=fract(atan(p.y,p.x)/6.28318*2.0+vSeed*7.0+uTime*(0.03+0.05*vSeed)), ring=smoothstep(e,0.0,abs(d-0.46)-0.012)*step(0.22,q)*vFine;
@@ -514,6 +514,8 @@ void main(){ vP=vec2(position.x*2.0,position.y); vec4 base=instanceMatrix*vec4(0
       if (i === undefined || this.hot[i]) continue
       this.hot[i] = 1; n++; hits.push(i); heat[Math.min(HOTS - 1, Math.max(0, this.data.points[i][5]))] = 1
     }
+    // Light adds up: a whole topic lit as brightly as one answer would be a white blot. Around the helmet they are dim already.
+    this.u.uCrowd.value = this.form === 'suit' ? 1 : Math.min(1, Math.max(0.2, Math.sqrt(6 / Math.max(1, n))))
     for (const o of this.group.children) { const h = (o as THREE.Mesh).geometry?.attributes.hot; if (h && h !== this.links?.geometry.attributes.hot) h.needsUpdate = true }
     if (this.links) {
       const h = this.links.geometry.attributes.hot as THREE.BufferAttribute

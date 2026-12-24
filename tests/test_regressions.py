@@ -49,6 +49,13 @@ def test_atlas_with_identical_memories(vault):
     assert len(a["points"]) == 5 and sum(c["count"] for c in a["clusters"]) == 5
 
 
+def test_topic_names_are_whole_words(vault):
+    d = vault.add_doc(sha="x", title="t", kind="note", source="s")
+    vault.add_chunks(d, [{"kind": "note", "text": t} for t in ("服务器账单又涨了", "唱片还有人买吗") for _ in range(4)])
+    names = {w for c in atlas.build(vault)["clusters"] for w in c["label"].split(" · ")}
+    assert names & {"服务器", "唱片"} and not names & {"务器", "服务", "人买"}
+
+
 def test_timeline_pages_through_equal_times(client, vault):
     d = vault.add_doc(sha="x", title="t", kind="note", source="s")
     vault.add_chunks(d, [{"kind": "note", "ts": 1e9, "text": f"第{i}条"} for i in range(5)])

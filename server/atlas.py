@@ -1,12 +1,19 @@
 """Lay the memory vectors out as a 4-D star map: PCA of clusters plus the local shape of each cluster."""
 import re, threading
 import numpy as np
+import jieba
 import jieba.posseg as pos_tag
 from collections import Counter
 from .store import STOP, tokens
 
 MAX = 12000
 _lock = threading.Lock()
+
+
+def words(text: str) -> list[str]:
+    """Whole words for names of topics. Search wants the parts of words too (服务器: 服务, 务器), a name must not show them,
+    nor words that jieba only guesses (还有人买吗: 人买)."""
+    return [t for t in (w.strip().lower() for w in jieba.cut(text, HMM=False)) if t and re.search(r"\w", t)]
 
 
 def build(v) -> dict:
@@ -52,9 +59,9 @@ def _build(v, n):
     pos = np.clip(pos / (np.percentile(np.linalg.norm(pos[:, :3], axis=1), 97) + 1e-6), -1.8, 1.8)
 
     df, tf = Counter(), [Counter() for _ in range(k)]
-    names = {t for r in rows for p in (r["people"] or "").split("\t") for t in tokens(p)}
+    names = {t for r in rows for p in (r["people"] or "").split("\t") for t in [*tokens(p), *words(p)]}
     for r, c in zip(rows, lab):
-        ws = {t for t in tokens(re.sub(r"https?://\S+", "", r["t"])) if len(t) > 1 and t not in STOP and t not in names and not t[0].isdigit() and not any(ch.isdigit() for ch in t)}
+        ws = {t for t in words(re.sub(r"https?://\S+", "", r["t"])) if len(t) > 1 and t not in STOP and t not in names and not t[0].isdigit() and not any(ch.isdigit() for ch in t)}
         df.update(ws); tf[c].update(ws)
     size = Counter(lab.tolist())
     clusters = []
@@ -64,6 +71,11 @@ def _build(v, n):
         for t in sorted(score, key=score.get, reverse=True)[:60]:
             flag = next(iter(pos_tag.cut(t))).flag
             if (flag[0] == "n" or flag in ("vn", "eng", "j", "l", "i")) and not any(t in x or x in t for x in top):
+                if flag == "nr":                    # a name the dictionary knows only the start of: 坂本龙(一)
+                    after = Counter(ch for r, l in zip(rows, lab) if l == c for ch in re.findall(re.escape(t) + r"([\u4e00-\u9fff])", r["t"], re.I))
+                    ch, f = after.most_common(1)[0] if after else ("", 0)
+                    if f > 2 and f == after.total() and (ch not in STOP or ch in "一几") and tf[c][t] <= f:
+                        t += ch
                 top.append(t)
             if len(top) == 3:
                 break
