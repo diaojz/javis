@@ -129,3 +129,33 @@ test('calibration moves the pinch thresholds and refuses useless measurements', 
   assert.equal(r.tune(0.4, 0.35), false); assert.equal(r.pinchIn, was)
   assert.equal(r.tune(1.1, 0.3), true); assert.ok(r.pinchIn > 0.4 && r.pinchOut > r.pinchIn + 0.07)
 })
+
+test('after a click the cursor stays where it clicked, however the hand slid meanwhile', () => {
+  const p = new Play().go(400, still('rest')), aim = p.last.cursor!
+  p.go(150, k => [hand('pinch', 0.5 - 0.03 * k, 0.45)]).go(300, still('rest', 0.47))
+  assert.equal(p.count('tap'), 1); assert.ok(Math.hypot(p.last.cursor!.x - aim.x, p.last.cursor!.y - aim.y) < 0.03, JSON.stringify([p.last.cursor, aim]))
+})
+
+test('slow movements are finer than fast ones, and a wide one still reaches every edge', () => {
+  const way = (ms: number) => { const p = new Play().go(400, still('rest')), x = p.last.cursor!.x; p.go(ms, k => [hand('rest', 0.5 - 0.03 * k, 0.45)]); return p.last.cursor!.x - x }
+  assert.ok(way(1500) < way(100) * 0.85, `${way(1500)} ${way(100)}`)
+  const p = new Play().go(300, still('rest')).go(500, k => [hand('rest', 0.5 - 0.36 * k, 0.45 + 0.33 * k)]).go(200, still('rest', 0.14, 0.78)); assert.deepEqual(p.last.cursor, { x: 1, y: 1 })
+  p.go(900, k => [hand('rest', 0.14 + 0.75 * k, 0.78 - 0.66 * k)]).go(200, still('rest', 0.89, 0.12)); assert.deepEqual(p.last.cursor, { x: 0, y: 0 })
+})
+
+test('a quick pinch counts although the tips do not quite meet; resting there does not', () => {
+  const light = (x = 0.5) => { const h = hand('rest', x, 0.45), palm = 0.09; h[4] = { x: h[8].x + palm * 0.36, y: h[8].y, z: 0 }; return [h] }
+  const p = new Play().go(400, still('rest')).go(130, () => light()).go(300, still('rest')); assert.deepEqual([p.count('down'), p.count('tap')], [1, 1])
+  assert.equal(new Play().go(1500, () => light()).count('down'), 0)
+})
+
+test('something that can only be clicked needs more movement to become a drag', () => {
+  const run = (firm: number) => { const p = new Play().go(300, still('rest')).go(66, still('pinch')); p.r.firm = firm; return p.go(400, k => [hand('pinch', 0.5 - 0.04 * k, 0.45)]).go(200, still('rest', 0.46)) }
+  assert.deepEqual([run(1).count('grab'), run(1).count('tap')], [1, 0]); assert.deepEqual([run(2).count('grab'), run(2).count('tap')], [0, 1])
+  const p = run(2).go(66, still('pinch', 0.46)); assert.equal(p.r.firm, 1)
+})
+
+test('a drag survives a blurred moment that would end a mere pointing', () => {
+  const p = new Play().go(200, still('rest', 0.6)).go(200, still('pinch', 0.6)).go(300, k => [hand('pinch', 0.6 - 0.1 * k, 0.45)]).go(330, () => []).go(100, still('pinch', 0.45))
+  assert.equal(p.count('drop'), 0); assert.equal(p.last.mode, 'drag')
+})

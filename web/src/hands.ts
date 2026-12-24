@@ -1,11 +1,13 @@
 import type { HandLandmarker } from '@mediapipe/tasks-vision'
 import { open } from './device'
-import { Recognizer } from './gesture'
+import { Recognizer, SURE } from './gesture'
 import type { P, Reading } from './gesture'
 
 interface Found { t: number; hands: P[][]; world?: P[][] }
 /** Milliseconds between looks: with a hand in view, and after a while without one. */
 const BUSY = 1000 / 30, QUIET = 125
+/** Twice as often where the camera can and a look costs less than this (ms): surer pinches, less delay. */
+const SWIFT = 1000 / 60, CHEAP = 12
 
 /** Camera and hand model only. Frames stay in this page; landmarks go to the Recognizer, results to the page. */
 export class Hands {
@@ -26,13 +28,15 @@ export class Hands {
 
   get on() { return !!this.cam }
   cancel() { this.recognizer.cancel() }
+  /** How much more than usual the hand must move to turn this pinch into a drag. */
+  firm(k: number) { this.recognizer.firm = k }
 
   async start() {
-    this.cam = await open('video', { width: 640, height: 480, frameRate: { ideal: 30, max: 30 }, facingMode: 'user' })
+    this.cam = await open('video', { width: 640, height: 480, frameRate: { ideal: 60, max: 60 }, facingMode: 'user' })
     const mine = this.cam
     try {
       this.look ??= await this.inWorker().catch(e => { console.warn('手势模型改在页面线程运行：', e); return this.inPage() })
-      this.video.srcObject = this.cam
+      this.video.srcObject = this.cam; this.video.muted = true      // the attribute alone does not count once the page runs
       await this.video.play()
     } catch (e) { this.stop(); throw new Error('手势模型启动失败：' + (e as Error).message) }
     this.recognizer.reset(); this.seen = performance.now()
@@ -43,7 +47,7 @@ export class Hands {
     const loop = () => {
       if (this.cam !== mine) return
       again()
-      const now = performance.now(), wait = now - this.seen > 2000 ? QUIET : BUSY
+      const now = performance.now(), wait = now - this.seen > 2000 ? QUIET : this.looks > 30 && this.cost < CHEAP ? SWIFT : BUSY
       // Never queue frames: a late answer about an old picture is worse than none.
       if (asking || document.hidden || now - last < wait - 6 || v.readyState < 2 || v.currentTime === frame) return
       last = now; frame = v.currentTime; asking = true
@@ -78,7 +82,7 @@ export class Hands {
   /** For browsers that cannot do that. */
   private async inPage() {
     const { FilesetResolver, HandLandmarker: H } = await import('@mediapipe/tasks-vision'), base = import.meta.env.BASE_URL + 'mp'
-    const m: HandLandmarker = await H.createFromOptions(await FilesetResolver.forVisionTasks(base), { baseOptions: { modelAssetPath: `${base}/hand_landmarker.task`, delegate: 'GPU' }, runningMode: 'VIDEO', numHands: 2 })
+    const m: HandLandmarker = await H.createFromOptions(await FilesetResolver.forVisionTasks(base), { baseOptions: { modelAssetPath: `${base}/hand_landmarker.task`, delegate: 'GPU' }, runningMode: 'VIDEO', numHands: 2, ...SURE })
     this.where = 'page'
     return async (t: number) => { const r = m.detectForVideo(this.video, t); return { t, hands: r.landmarks, world: r.worldLandmarks } }
   }

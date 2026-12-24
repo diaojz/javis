@@ -188,7 +188,7 @@ if (DEMO) {                                        // speech needs the local bac
   shell.push(note); sky.blocks.push(note)
 }
 const hands: Hands = new Hands(video, r => pointer.take(r), s => { if (camState.textContent !== s) camState.textContent = s })
-const pointer = new HandPointer(sky, machine, () => hands.cancel())
+const pointer = new HandPointer(sky, machine, hands)
 if (import.meta.env.DEV) Object.assign(window, { __hands: hands, __pointer: pointer, __machine: machine })
 guide()
 const oops = (e: Error) => toast(e.message, true)
