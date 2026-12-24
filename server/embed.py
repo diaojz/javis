@@ -1,5 +1,5 @@
 """Local text embedding (bge-small-zh, 512d, ONNX)."""
-import threading
+import platform, sys, threading
 import numpy as np
 from . import config
 
@@ -37,7 +37,12 @@ def query(text: str) -> np.ndarray:
     return _norm(list(_get().embed(["为这个句子生成表示以用于检索相关文章：" + text])))[0]
 
 
-_rank = None
+_rank, _batch = None, 8
+
+
+def _ranker(**kw):
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+    return TextCrossEncoder("BAAI/bge-reranker-base", cache_dir=str(config.MODELS / "embed"), **kw)
 
 
 def rerank(q: str, texts: list[str]) -> list[float]:
@@ -45,6 +50,18 @@ def rerank(q: str, texts: list[str]) -> list[float]:
     global _rank
     with _lock:
         if _rank is None:
-            from fastembed.rerank.cross_encoder import TextCrossEncoder
-            _rank = TextCrossEncoder("BAAI/bge-reranker-base", cache_dir=str(config.MODELS / "embed"))
-    return [float(x) for x in _rank.rerank(q, [t[:420] for t in texts], batch_size=8)]
+            _rank = _ranker()
+        model, size = _rank, _batch
+    return [float(x) for x in model.rerank(q, [t[:420] for t in texts], batch_size=size)]
+
+
+def on_gpu():
+    """Rerank on the Apple GPU: 28 memories take 0.4 s there and 2.5 s on the CPU. Compiling takes minutes the first time,
+    so the CPU goes on answering until this is done."""
+    global _rank, _batch
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return
+    m = _ranker(providers=["CoreMLExecutionProvider"], coreml_lengths=(512,), lazy_load=True)
+    m.model.warmup()
+    with _lock:
+        _rank, _batch = m, 16

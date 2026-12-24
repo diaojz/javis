@@ -9,13 +9,17 @@ export class Call {
   on = false
   /** Somebody started to talk. */
   onstart: () => void = () => {}
-  /** What was said; '' when it was only noise. */
-  onsay: (text: string) => void = () => {}
+  /** What was said; '' when it was only noise. `over`: it began while JARVIS was speaking. */
+  onsay: (text: string, over: boolean) => void = () => {}
   onlevel: (v: number) => void = () => {}
   onerror: (e: Error) => void = () => {}
   onend: () => void = () => {}
   /** Is JARVIS audible right now? */
   over: () => boolean = () => false
+  /** How loud is he? */
+  out: () => number = () => 0
+  private cut = false
+  private spoke = -1e9
   private vad = new Vad()
   private ctx: AudioContext | null = null
   private mic: MediaStream | null = null
@@ -53,19 +57,22 @@ export class Call {
   private hear(f: Float32Array) {
     let s = 0
     for (const x of f) s += x * x
-    const v = Math.sqrt(s / f.length), did = this.vad.feed(v, this.over())
+    const now = performance.now()
+    if (this.over()) this.spoke = now
+    // Between two sentences, and while the room still rings, he counts as speaking.
+    const over = now - this.spoke < 600, v = Math.sqrt(s / f.length), did = this.vad.feed(v, over, this.out())
     this.kept.push(f)
     if (this.vad.talking) this.onlevel(Math.min(1, v * 8))
-    if (did === 'start') this.onstart()
+    if (did === 'start') { this.cut = over; this.onstart() }
     else if (did) {
       this.onlevel(0)
       const said = this.kept; this.kept = []
-      if (did === 'end') this.write(said)
-      else if (!this.waiting) this.onsay('')
+      if (did === 'end') this.write(said, this.cut)
+      else if (!this.waiting) this.onsay('', this.cut)
     } else if (!this.vad.talking && this.kept.length > 16) this.kept.shift()       // half a second from before the first word
   }
 
-  private write(frames: Float32Array[]) {
+  private write(frames: Float32Array[], over: boolean) {
     const gen = this.gen, form = new FormData()
     form.append('file', new Blob([wav(frames, RATE)], { type: 'audio/wav' }), 'voice.wav')
     this.waiting++
@@ -75,7 +82,7 @@ export class Call {
       let t = ''
       try { t = await text } catch (e) { if (gen === this.gen) this.onerror(e as Error) }
       if (gen !== this.gen) return
-      this.waiting--; this.onsay(t)
+      this.waiting--; this.onsay(t, over)
     })
   }
 }

@@ -20,6 +20,7 @@ DEFAULTS = {
     "provider": "openai",                       # openai (compatible endpoint) | ollama
     "base_url": "https://api.openai.com/v1",
     "model": "gpt-4o-mini",
+    "voice_model": "",                          # answers when spoken to; "" is the model above
     "api_key": "",
     "local_url": "http://127.0.0.1:11434",      # Ollama: optional, and the stand-in until an API key is saved
     "local_model": "qwen2.5:7b",
@@ -59,9 +60,24 @@ def is_local(url: str) -> bool:
     return urlparse(url).hostname in ("127.0.0.1", "localhost", "::1")
 
 
-def llm(s: dict | None = None) -> dict:
+_net = None
+
+
+def net():
+    """One client for the cloud services: a connection that stays open saves about a quarter of a second per request."""
+    global _net
+    with _lock:
+        if _net is None:
+            import httpx
+            _net = httpx.Client(timeout=httpx.Timeout(300, connect=8), limits=httpx.Limits(max_keepalive_connections=8, keepalive_expiry=90))
+        return _net
+
+
+def llm(s: dict | None = None, voice=False) -> dict:
     """The model that will really answer. A remote service without a key falls back to the local one."""
     s = s or load()
+    if voice and s["voice_model"]:
+        s = s | {"model": s["voice_model"]}
     if s["provider"] == "openai" and (s["api_key"] or is_local(s["base_url"])):
         return {"provider": "openai", "url": s["base_url"], "model": s["model"], "key": s["api_key"], "fallback": False}
     return {"provider": "ollama", "url": s["local_url"], "model": s["local_model"], "key": "", "fallback": s["provider"] == "openai"}

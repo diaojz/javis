@@ -1,6 +1,6 @@
 """Download every model once, so that JARVIS later runs offline."""
 import platform, shutil, sys, urllib.request
-from . import config, embed, tts
+from . import config, embed, media, tts
 
 HAND = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
 FACE = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
@@ -13,6 +13,7 @@ def main():
         from huggingface_hub import snapshot_download
         print("· 语音识别 whisper-large-v3-turbo（约 1.6 GB）…", flush=True); snapshot_download(config.load()["whisper"])
         if platform.machine() == "arm64":
+            print("· 实时语音识别 Qwen3-ASR（约 1 GB）…", flush=True); tts.download(media.LIVE)
             print("· 真人声朗读 Qwen3-TTS（约 3 GB）…", flush=True); tts.download()
             if config.load()["speaker"] == "scholar":
                 print("· 「知性从容」的声音 VoxCPM2（约 3 GB）…", flush=True); tts.download(tts.VOX)

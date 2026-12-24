@@ -7,10 +7,20 @@ export class Vad {
   private loud = 0
   private frames = 0
   private low = 1
+  private out = 0
+  private echo = 0
+  private learnt = 0
 
-  /** `over`: JARVIS is speaking, so his own echo must not count; it takes a louder and longer voice to cut in. */
-  feed(v: number, over = false): 'start' | 'end' | 'drop' | null {
-    const gate = over ? Math.max(0.03, this.floor * 4) : Math.max(0.012, this.floor * 3)
+  /** `over`: JARVIS is speaking, so his own echo must not count; it takes a louder and longer voice to cut in.
+   *  `out`: how loud the loudspeaker is. How much of it comes back is learnt while he speaks his first words. */
+  feed(v: number, over = false, out = 0): 'start' | 'end' | 'drop' | null {
+    this.out = Math.max(out, this.out * 0.9)           // the echo comes later than the sound, and fades
+    if (over && !this.talking && this.out > 0.01) {
+      const back = Math.min(3, v / this.out), fresh = this.learnt < 25
+      if (fresh) { this.learnt++; this.echo = Math.max(this.echo, back) } else this.echo += (back - this.echo) * (back > this.echo ? 0.01 : 0.002)
+      if (fresh) return null                           // 0.8 s, once in a call
+    }
+    const gate = Math.max(over ? Math.max(0.03, this.floor * 4) : Math.max(0.012, this.floor * 3), this.out * this.echo * 1.6)
     if (!this.talking) {
       this.hits = v > gate ? this.hits + 1 : Math.max(0, this.hits - 1)
       if (!over) this.floor += (v - this.floor) * (v < this.floor ? 0.2 : 0.02)
@@ -21,7 +31,7 @@ export class Vad {
     this.frames++; this.low = Math.min(this.low, v)
     if (v > gate * 0.6) { this.quiet = 0; this.loud++ } else this.quiet++
     const long = this.frames > 1400                  // 45 s: a fan was switched on, or a very long speech
-    if (this.quiet < 20 && !long) return null        // 0.64 s of silence ends a turn; going on after it joins both halves
+    if (this.quiet < 14 && !long) return null        // 0.45 s of silence ends a turn; going on after it joins both halves
     if (long) this.floor = Math.max(this.floor, this.low)
     this.talking = false
     return this.loud < 7 ? 'drop' : 'end'            // a click or a cough is no sentence

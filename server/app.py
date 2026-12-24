@@ -19,14 +19,20 @@ def warm():
         embed.query("预热")
         embed.rerank("预热", ["预热"])
         s = config.load()
-        if s["speaker"] and not config.relay_speech(s) and not config.gemini_speech(s):
-            tts.warm(s["speaker"])
+        if not config.relay_speech(s):
+            media.warm()
+            if s["speaker"] and not config.gemini_speech(s):
+                tts.warm(s["speaker"])
         m = config.llm()
         if m["provider"] == "ollama":
             httpx.post(m["url"] + "/api/generate", timeout=180,
                        json={"model": m["model"], "keep_alive": "45m", "options": {"num_ctx": 16384}})
     except Exception as e:
         print("预热跳过：", e)
+    try:
+        embed.on_gpu()                                # last: everything answers without it, only slower
+    except Exception as e:
+        print("重排留在 CPU 上：", e)
 
 
 @asynccontextmanager
@@ -98,7 +104,7 @@ def V(pid) -> store.Vault:
 
 
 # ---- system
-RELAY_MODELS = ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"]
+RELAY_MODELS = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]       # the best first, then the quicker ones
 SECRETS = ("api_key", "speech_key")
 
 
@@ -128,6 +134,7 @@ class Settings(BaseModel):
     provider: str | None = Field(None, pattern="^(ollama|openai)$")
     base_url: str | None = Field(None, pattern="^https?://")
     model: str | None = None
+    voice_model: str | None = Field(None, max_length=100)
     api_key: str | None = None
     local_url: str | None = Field(None, pattern="^https?://")
     local_model: str | None = None
@@ -160,9 +167,10 @@ def settings(b: Settings):
 def check(what: str):
     """Really call the configured service, so that a saved key is known to work."""
     if what == "llm":
-        m = config.llm()
-        return {"model": m["model"], "local": config.is_local(m["url"]), "text": brain.complete([
-            {"role": "system", "content": "你是 JARVIS。"}, {"role": "user", "content": "用一句话报到。"}], limit=80)[:200]}
+        m, v = config.llm(), config.llm(voice=True)
+        text = [brain.complete([{"role": "system", "content": "你是 JARVIS。"}, {"role": "user", "content": "用一句话报到。"}], limit=80, voice=x)[:200]
+                for x in ([False, True] if v["model"] != m["model"] else [False])]
+        return {"model": m["model"], "voice_model": v["model"], "local": config.is_local(m["url"]), "text": text[0]}
     if what == "speech":
         said = "安静的夜里，系统已经就绪。"
         audio, _ = media.say(said)
@@ -184,17 +192,34 @@ class Say(BaseModel):
 
 @app.post("/api/tts")
 async def read_aloud(b: Say, req: Request):
-    """Sentences wait in line for the one voice. Those of an answer that was interrupted leave the line."""
-    gone = threading.Event()
-    job = asyncio.create_task(asyncio.to_thread(media.say, b.text, gone))
+    """Sentences wait in line for the one voice. Those of an answer that was interrupted leave the line.
+    A voice of this machine is sent while it is being made (audio/pcm), any other one as a file."""
+    gone, made, loop = threading.Event(), asyncio.Queue(), asyncio.get_running_loop()
+    job = asyncio.create_task(asyncio.to_thread(media.say, b.text, gone, lambda *x: loop.call_soon_threadsafe(made.put_nowait, x)))
+    job.add_done_callback(lambda _: made.put_nowait(None))
     # The body is read, so the next message is the goodbye. is_disconnected() never sees it behind the middleware above.
     left = asyncio.create_task(req.receive())
-    await asyncio.wait({job, left}, return_when=asyncio.FIRST_COMPLETED)
-    if not job.done():
-        gone.set()
-    left.cancel()
-    audio, mime = await job
-    return Response(audio, media_type=mime)
+    left.add_done_callback(lambda _: gone.set() if not left.cancelled() else None)
+    try:
+        first = await made.get()
+    except asyncio.CancelledError:
+        gone.set(); left.cancel()
+        raise
+    if first is None:
+        left.cancel()
+        audio, mime = await job
+        return Response(audio, media_type=mime)
+
+    async def pieces():
+        try:
+            x = first
+            while x:
+                yield x[1]
+                x = await made.get()
+            await job                                  # broken off half-way: the browser must hear of it
+        finally:
+            gone.set(); left.cancel()
+    return StreamingResponse(pieces(), media_type=f"audio/pcm;rate={first[0]}")
 
 
 # ---- personas
@@ -414,8 +439,8 @@ def job_list(pid: str):
 
 @app.post("/api/transcribe")
 def transcribe(file: UploadFile = File(), call: bool = False):
-    # In the short sentences of a phone call Whisper sometimes reads the list of names out: leave it away.
-    a = "" if call else config.load()["active"]
+    # In the short sentences of a phone call Whisper sometimes reads the list of names out: leave it away. The quick model does not.
+    a = "" if call and not media.quick_ear() else config.load()["active"]
     v = store.vault(a) if a else None
     names = [n for n in v.names() if n != "我"] + [p["name"] for p in v.people(16) if not p["self"]] if v else []
     with tempfile.TemporaryDirectory() as d:

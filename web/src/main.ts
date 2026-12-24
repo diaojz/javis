@@ -17,7 +17,8 @@ import { Mask } from './mask'
 import type { Form } from './tree'
 import type { Ctx } from './panels'
 import { Sfx } from './sfx'
-import { audio, listening, record, Speaker } from './voice'
+import { echoes } from './echo'
+import { audio, awake, listening, record, Speaker } from './voice'
 import type { Recording } from './voice'
 import { Call } from './call'
 
@@ -189,6 +190,7 @@ if (DEMO) {                                        // speech needs the local bac
 }
 const hands: Hands = new Hands(video, r => pointer.take(r), s => { if (camState.textContent !== s) camState.textContent = s })
 const pointer = new HandPointer(sky, machine, hands)
+pointer.oncue = (k, tune) => sfx.play(k, tune)
 if (import.meta.env.DEV) Object.assign(window, { __hands: hands, __pointer: pointer, __machine: machine })
 guide()
 const oops = (e: Error) => toast(e.message, true)
@@ -524,15 +526,17 @@ async function dial() {
   if (call.on) return call.stop()
   if (rec) return
   speaker.stop(); callBtn.disabled = true
-  try { await audio().resume(); await call.start() } catch (e) { oops(e as Error) }
+  try { await awake(); await call.start() } catch (e) { oops(e as Error) }
   callBtn.disabled = false
   if (!call.on) return
   unheard = ''; mic.disabled = true; callBtn.classList.add('live'); callBtn.textContent = '挂断'; callState()
 }
 call.over = () => speaker.on
+call.out = () => speaker.out
 call.onlevel = v => { callBtn.style.setProperty('--level', String(v)); if (!speaker.on) sky.setEnergy(v) }
 call.onstart = () => { answering?.abort(); speaker.stop(); stageVoice('listen'); callState() }
-call.onsay = t => {
+call.onsay = (t, over) => {
+  if (over && echoes(t, speaker.said)) t = ''            // his own voice, back from the loudspeaker: no question
   if (t) unheard = unheard ? `${unheard} ${t}` : t
   if (!call.busy) {
     if (unheard) turn = turn.then(async () => { if (call.on && !call.busy && unheard) await ask(unheard, true) }).catch(oops)

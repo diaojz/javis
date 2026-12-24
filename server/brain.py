@@ -29,15 +29,18 @@ def _events(r):
 THINKS = re.compile(r"gpt-(?:[5-9]|\d\d|oss)|o\d")      # reasoning models; gpt-4o, gpt-4.1 and older reject reasoning_effort
 
 
-def _openai(c, m, messages, temperature, limit, fmt):
+EAGER = re.compile(r"gpt-[\d.]+-(?:luna|terra)")          # these may answer without thinking first; sol rejects "none"
+
+
+def _openai(c, m, messages, temperature, limit, fmt, quick=False):
     """Chat Completions first; a relay that only speaks the Codex-native Responses API gets a second try."""
     if fmt:
         messages = [messages[0] | {"content": messages[0]["content"] + "\n只输出符合此 JSON Schema 的 JSON：" + json.dumps(fmt)}, *messages[1:]]
     base, head = config.v1(m["url"]), {"Authorization": f"Bearer {m['key']}"} if m["key"] else {}
     chat = {"model": m["model"], "messages": messages, "stream": True}
-    thinks = bool(THINKS.match(m["model"]))
+    thinks, effort = bool(THINKS.match(m["model"])), "none" if quick and EAGER.match(m["model"]) else "low"
     if thinks:                                      # no temperature, and thinking counts as output
-        chat |= {"max_completion_tokens": limit + 4000, "reasoning_effort": "low"}
+        chat |= {"max_completion_tokens": limit + 4000, "reasoning_effort": effort}
     else:
         chat |= {"temperature": temperature, "max_tokens": limit}
     if fmt:
@@ -54,7 +57,7 @@ def _openai(c, m, messages, temperature, limit, fmt):
         raise LLMError(f"模型服务返回 {code}：{why}")
     body = {"model": m["model"], "instructions": messages[0]["content"], "input": messages[1:], "stream": True, "store": False}
     if thinks:
-        body["reasoning"] = {"effort": "low"}
+        body["reasoning"] = {"effort": effort}
     if fmt:
         body["text"] = {"format": {"type": "json_object"}}
     with c.stream("POST", base + "/responses", json=body, headers=head) as r:
@@ -65,7 +68,7 @@ def _openai(c, m, messages, temperature, limit, fmt):
                 yield d["delta"]
 
 
-def _ollama(c, m, messages, temperature, limit, fmt):
+def _ollama(c, m, messages, temperature, limit, fmt, quick=False):
     body = {"model": m["model"], "messages": messages, "stream": True, "think": False, "keep_alive": "45m",
             "options": {"temperature": temperature, "num_ctx": 16384, "num_predict": limit}}
     if fmt:
@@ -81,11 +84,20 @@ def _ollama(c, m, messages, temperature, limit, fmt):
                 yield t
 
 
-def stream(messages, temperature=0.6, limit=1200, fmt=None):
-    m = config.llm()
+def stream(messages, temperature=0.6, limit=1200, fmt=None, quick=False, voice=False):
+    """`quick`: a conversation, where the first word counts more than deliberation. `voice`: use the model chosen for speech."""
+    m = config.llm(voice=voice)
+    said = False
     try:
-        with httpx.Client(timeout=httpx.Timeout(300, connect=8)) as c:
-            yield from (_ollama if m["provider"] == "ollama" else _openai)(c, m, messages, temperature, limit, fmt)
+        for again in (True, False):
+            try:
+                for t in (_ollama if m["provider"] == "ollama" else _openai)(config.net(), m, messages, temperature, limit, fmt, quick):
+                    said = True
+                    yield t
+                return
+            except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):   # the kept connection had been closed over there
+                if said or not again:
+                    raise
     except httpx.HTTPError as e:
         where = "Ollama（先运行 ollama serve）" if m["provider"] == "ollama" else m["url"]
         raise LLMError(f"连不上模型服务 {where}：{type(e).__name__}") from e
@@ -189,12 +201,12 @@ def chat(v, text: str, mode="jarvis", voice=False):
     if len(text) < 14 and past:                      # "那后来呢？" needs the previous question
         prev = next((r[1] for r in reversed(past) if r[0] == "user"), "")
         query = f"{prev[:200]} {text}"
-    # Reranked on the phone too: it costs about half a second, and without it the memory holding the answer can be missed.
+    # Reranked on the phone too: without it the memory holding the answer can be missed.
     hits, info = v.search(query, k=10, rerank=True)
     yield "recall", {"hits": hits, **info}
     out, t0, first = "", time.perf_counter(), None
     try:
-        for t in stream(prompt(v, mode, text, hits, history, voice), temperature=0.8 if mode == "twin" else 0.5):
+        for t in stream(prompt(v, mode, text, hits, history, voice), temperature=0.8 if mode == "twin" else 0.5, quick=True, voice=voice):
             first = first or time.perf_counter()
             out += t
             yield "token", t

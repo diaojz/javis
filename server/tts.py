@@ -8,7 +8,7 @@ NAME = "Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit"                      # Apache-2.0
 DIR = config.MODELS / "tts" / NAME
 VOX = config.MODELS / "tts" / "VoxCPM2-8bit"                       # Apache-2.0
 SCHOLAR = config.ROOT / "server/voices/scholar.wav"               # a designed voice, nobody's own; every sentence is read after it
-PEOPLE = {"scholar": "知性从容（男）", "uncle_fu": "低沉稳重（男）", "dylan": "清朗自然（男）", "ryan": "明快有力（男）", "serena": "温柔（女）", "vivian": "明亮（女）"}
+PEOPLE = {"scholar": "知性从容（男，起声较慢）", "uncle_fu": "低沉稳重（男）", "dylan": "清朗自然（男）", "ryan": "明快有力（男）", "serena": "温柔（女）", "vivian": "明亮（女）"}
 STYLE = "沉稳温和，像一位可靠的私人管家，语速自然，不夸张。"
 # MLX streams are bound to a thread, so the voice owns one. It also keeps sentences in order.
 _pool = ThreadPoolExecutor(1, thread_name_prefix="tts")
@@ -27,7 +27,7 @@ def _how(text: str, person: str) -> dict:
     # A run-away reading is cut, a normal one never. Chinese has about four characters a second;
     # Qwen3-TTS spends 12.5 tokens on a second, VoxCPM2 about 6.
     if person == "scholar":
-        return {"ref_audio": str(SCHOLAR), "max_tokens": min(1000, 30 + 4 * len(text))}
+        return {"ref_audio": str(SCHOLAR), "max_tokens": min(1000, 30 + 4 * len(text)), "inference_timesteps": 6}   # 10 by default: a third slower
     return {"voice": person, "lang_code": "chinese", "instruct": STYLE, "max_tokens": min(1500, 60 + 8 * len(text))}
 
 
@@ -50,18 +50,30 @@ def _load(person: str = "uncle_fu"):
     return _model
 
 
-def _speak(text: str, person: str, gone: threading.Event) -> bytes:
+def _speak(text: str, person: str, gone: threading.Event, emit) -> None:
+    """Hands over 16-bit samples as they are made: emit(rate, pcm). Qwen3-TTS starts after 0.2 s, VoxCPM2 only knows whole sentences."""
     if gone.is_set():
-        return b""
+        return
     import mlx.core as mx, numpy as np
-    from scipy.io import wavfile
     model = _load(person)
     mx.random.seed(7)                              # the same mood in every sentence
-    parts = [np.array(r.audio, dtype=np.float32).reshape(-1) for r in
-             model.generate(text.replace("\n", " "), **_how(text, person))]
+    live = {} if person == "scholar" else {"stream": True, "streaming_interval": 0.4}
+    made = model.generate(text.replace("\n", " "), **_how(text, person), **live)
+    try:
+        for r in made:
+            if gone.is_set():                      # interrupted: the next sentence must not wait for this one
+                break
+            pcm = np.clip(np.array(r.audio, dtype=np.float32).reshape(-1), -1, 1) * 32767
+            emit(model.sample_rate, pcm.astype("<i2").tobytes())
+    finally:
+        made.close()
+        mx.clear_cache()
+
+
+def as_wav(rate: int, pcm: bytes) -> bytes:
     b = io.BytesIO()
-    wavfile.write(b, model.sample_rate, (np.clip(np.concatenate(parts), -1, 1) * 32767).astype(np.int16))
-    mx.clear_cache()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm)
     return b.getvalue()
 
 
@@ -90,15 +102,12 @@ def gemini(text: str, key: str, voice: str = "Charon") -> bytes:
         raise RuntimeError("Gemini 语音格式异常") from e
     if not pcm:
         raise RuntimeError("Gemini 没有返回声音")
-    b = io.BytesIO()
-    with wave.open(b, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(pcm)
-    return b.getvalue()
+    return as_wav(24000, pcm)
 
 
-def submit(text: str, person: str, gone: threading.Event | None = None) -> Future:
+def submit(text: str, person: str, gone: threading.Event | None = None, emit=lambda rate, pcm: None) -> Future:
     """`gone`: set when nobody waits for this sentence any more."""
-    return _pool.submit(_speak, text, person if person in PEOPLE else "uncle_fu", gone or threading.Event())
+    return _pool.submit(_speak, text, person if person in PEOPLE else "uncle_fu", gone or threading.Event(), emit)
 
 
 def warm(person: str = "uncle_fu"):

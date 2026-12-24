@@ -15,7 +15,7 @@
 - **多源资料导入**：
   - 文本 / Markdown / PDF / DOCX / XLSX / HTML / 聊天记录 / 压缩包
   - 图片（macOS 原生 OCR + 可选本机模型画面描述）
-  - 音视频（macOS `mlx-whisper` 本地转写）
+  - 音视频（macOS `mlx-whisper` 本地转写；对话时的麦克风用更快的 `Qwen3-ASR`）
   - macOS 本机数据连接（iMessage、通话记录、Chrome 历史，按需手动触发）
   - 内置虚构演示人物与模拟数据，零门槛体验
 - **本地混合检索**：`fastembed`（`bge-small-zh`）+ `usearch` 向量索引 + `jieba` 分词 + `bge-reranker-base` 重排。

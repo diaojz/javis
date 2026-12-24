@@ -14,10 +14,25 @@ def test_reasoning_only_for_reasoning_models(monkeypatch, model, thinks):
         seen.append(json.loads(req.content))
         return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"好"}}]}\n\ndata: [DONE]\n')
     real = httpx.Client
-    monkeypatch.setattr(brain.httpx, "Client", lambda **k: real(transport=httpx.MockTransport(reply)))
+    monkeypatch.setattr(config, "_net", real(transport=httpx.MockTransport(reply)))
     config.save({"api_key": "k", "model": model})
     assert brain.complete([{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]) == "好"
     assert ("reasoning_effort" in seen[0]) == thinks and ("temperature" in seen[0]) != thinks
+
+
+def test_spoken_questions_use_the_fast_model(monkeypatch, vault):
+    seen = []
+
+    def reply(req):
+        seen.append(json.loads(req.content))
+        if len(seen) == 1:
+            raise httpx.RemoteProtocolError("the kept connection was closed")            # asked once more, unnoticed
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"好"}}]}\n\ndata: [DONE]\n')
+    monkeypatch.setattr(config, "_net", httpx.Client(transport=httpx.MockTransport(reply)))
+    config.save({"api_key": "k", "model": "gpt-6.2-sol", "voice_model": "gpt-6-luna"})
+    for voice in (True, False):
+        assert [d for e, d in brain.chat(vault, "你好呀今天过得怎么样？", voice=voice) if e == "token"] == ["好"]
+    assert [(b["model"], b["reasoning_effort"]) for b in seen[1:]] == [("gpt-6-luna", "none"), ("gpt-6.2-sol", "low")]
 
 
 def test_local_speech_saves_without_url(client):

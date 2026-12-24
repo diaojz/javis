@@ -6,7 +6,7 @@ os.environ["JARVIS_DATA"] = tempfile.mkdtemp(prefix="jarvis-test-")   # 必须�
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from server import app as api, config, embed, store, tts
+from server import app as api, config, embed, media, store, tts
 
 
 def _vec(text):
@@ -27,6 +27,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "warm", lambda: None)
     monkeypatch.setattr(tts, "VOX", tmp_path / "vox")
     monkeypatch.setattr(tts, "DIR", tmp_path / "tts")                  # 不加载本机真实的语音模型
+    monkeypatch.setattr(media, "LIVE", tmp_path / "asr")
     config.VAULTS.mkdir()
     config.save({"local_url": "http://127.0.0.1:9"})                  # 不碰本机真实的 Ollama
     yield

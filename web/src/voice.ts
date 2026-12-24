@@ -1,11 +1,26 @@
 import { raw } from './api'
 import { open } from './device'
+import { Pcm } from './echo'
 import { pieces } from './pieces'
 
 let ctx: AudioContext | null = null
 /** True while the microphone is open. */
 export let listening = false
 export const audio = () => (ctx ??= new AudioContext())
+const wait = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms))
+
+/** A context that really runs. When the sound device changes (a headset, a call that ends) the browser can leave the old one
+ *  asleep for good, and resume() then never answers: it is thrown away and a new one takes its place. */
+export async function awake(): Promise<AudioContext> {
+  for (let i = 0; i < 3; i++) {
+    const c = audio()
+    if (c.state !== 'running') await Promise.race([c.resume().catch(() => {}), wait(800)])
+    if ((c.state as string) === 'running') return c
+    renew(c)
+  }
+  throw new Error('浏览器没有放行声音，点一下页面再试')
+}
+function renew(c: AudioContext) { if (ctx === c) { ctx = null; void c.close().catch(() => {}) } }
 
 function level(an: AnalyserNode, buf: Float32Array<ArrayBuffer>) {
   an.getFloatTimeDomainData(buf)
@@ -14,7 +29,33 @@ function level(an: AnalyserNode, buf: Float32Array<ArrayBuffer>) {
   return Math.sqrt(s / buf.length)
 }
 
-const fetchSpeech = (text: string, signal?: AbortSignal) => raw('POST', '/tts', { text }, signal).then(r => r.arrayBuffer()).then(b => audio().decodeAudioData(b))
+/** One sentence: its sound arrives in pieces, or at once from a voice that sends a file. */
+class Clip {
+  parts: AudioBuffer[] = []
+  done = false
+  error: Error | null = null
+  private wake: () => void = () => {}
+
+  constructor(text: string, signal: AbortSignal) {
+    this.load(text, signal).catch(e => { this.error = e as Error }).finally(() => { this.done = true; this.wake() })
+  }
+  private async load(text: string, signal: AbortSignal) {
+    const r = await raw('POST', '/tts', { text }, signal), rate = /^audio\/pcm;\s*rate=(\d+)/.exec(r.headers.get('content-type') ?? '')
+    if (!rate) { const b = await r.arrayBuffer(); if (b.byteLength) this.add(await audio().decodeAudioData(b)); return }
+    const from = r.body!.getReader(), pcm = new Pcm()
+    for (;;) {
+      const { value, done } = await from.read()
+      if (done) return
+      const x = pcm.take(value)
+      if (!x.length) continue
+      const buf = new AudioBuffer({ length: x.length, sampleRate: +rate[1], numberOfChannels: 1 })
+      buf.copyToChannel(x, 0); this.add(buf)
+    }
+  }
+  private add(b: AudioBuffer) { this.parts.push(b); this.wake() }
+  /** Until there is more, or `ms` have passed. */
+  more(ms: number) { return new Promise<void>(ok => { const t = setTimeout(ok, ms); this.wake = () => { clearTimeout(t); ok() } }) }
+}
 
 /** Speaks an answer sentence by sentence while it is still being written. */
 export class Speaker {
@@ -27,13 +68,18 @@ export class Speaker {
   private gen = 0
   private begun = false
   private tail: Promise<void> = Promise.resolve()
-  private node: AudioBufferSourceNode | null = null
+  private nodes = new Set<AudioBufferSourceNode>()
+  private playing = false
   private abort = new AbortController()
 
   /** Audible right now. */
-  get on() { return !!this.node }
+  get on() { return this.playing }
   /** Sentences that are still to be read. */
   left = 0
+  /** How loud the loudspeaker is, before the room and the microphone. */
+  out = 0
+  /** The last words he spoke, to know them when they come back as an echo. */
+  said = ''
 
   push(t: string) {
     this.buf += t
@@ -47,37 +93,62 @@ export class Speaker {
   flush() { const t = this.buf; this.buf = ''; this.begun = false; for (const p of this.whole ? pieces(t) : [t]) this.say(p) }
   stop() {
     this.gen++; this.buf = ''; this.begun = false; this.left = 0; this.abort.abort(); this.abort = new AbortController()
-    this.node?.stop(); this.node = null
+    this.hush()
     this.tail = Promise.resolve(); this.onlevel(0); this.onspeak(false)
   }
   private say(s: string) {
     const text = s.replace(/\[[\d\s,，、]+\]/g, '').replace(/[*#`_]/g, '').trim().slice(0, 600), gen = this.gen
     if (!/[\p{L}\p{N}]/u.test(text)) return
     // Fetch right away, play in order.
-    const wav = fetchSpeech(text, this.abort.signal)
-    wav.catch(() => {}); this.left++
+    const clip = new Clip(text, this.abort.signal)
+    this.left++
     this.tail = this.tail.then(async () => {
       if (gen !== this.gen) return
       try {
-        const buf = await wav
-        if (gen === this.gen) await this.play(buf)
+        // Twice at most: when the sound device dies in mid-sentence, the sentence is said again on a new one.
+        if (!await this.play(clip, text, gen) && gen === this.gen && !await this.play(clip, text, gen) && gen === this.gen) throw new Error('声音设备没有反应')
         if (gen === this.gen && !--this.left) this.onspeak(false)
       } catch (e) {
         if (gen === this.gen) { this.stop(); this.onerror(e as Error) }
       }
     })
   }
-  private async play(buf: AudioBuffer) {
-    const c = audio()
-    await c.resume()
-    const src = c.createBufferSource(), an = c.createAnalyser(), data = new Float32Array(an.fftSize)
-    src.buffer = buf
-    src.connect(an).connect(c.destination)
-    this.node = src; this.onspeak(true)
-    const timer = setInterval(() => this.onlevel(Math.min(1, level(an, data) * 6)), 50)
-    await new Promise<void>(ok => { src.onended = () => ok(); src.start() })
-    clearInterval(timer)
-    if (this.node === src) { this.node = null; this.onlevel(0); this.onspeak(false) }
+  private hush() {
+    for (const n of this.nodes) { n.onended = null; try { n.stop() } catch { /* never started */ } n.disconnect() }
+    this.nodes.clear(); this.playing = false; this.out = 0
+  }
+  /** False when the sound device stood still. */
+  private async play(clip: Clip, text: string, gen: number): Promise<boolean> {
+    while (!clip.parts.length && !clip.done) await clip.more(1000)
+    if (gen !== this.gen) return true
+    if (clip.error) throw clip.error
+    if (!clip.parts.length) return true
+    const c = await awake()
+    if (gen !== this.gen) return true
+    const an = c.createAnalyser(), data = new Float32Array(an.fftSize)
+    an.connect(c.destination)
+    this.playing = true; this.said = (this.said + text).slice(-400); this.onspeak(true)
+    let at = 0, next = 0, clock = c.currentTime, moved = performance.now(), fine = true
+    while (gen === this.gen) {
+      for (; next < clip.parts.length; next++) {
+        const src = c.createBufferSource(), buf = src.buffer = clip.parts[next]
+        at = Math.max(at, c.currentTime + 0.03)
+        src.connect(an); src.onended = () => this.nodes.delete(src)
+        this.nodes.add(src); src.start(at); at += buf.duration
+      }
+      if (clip.done && c.currentTime >= at) break
+      await clip.more(clip.done ? Math.min(50, Math.max(4, (at - c.currentTime) * 1000)) : 50)
+      if (gen !== this.gen) break
+      this.out = level(an, data); this.onlevel(Math.min(1, this.out * 6))
+      const now = performance.now()
+      if (c.currentTime !== clock) { clock = c.currentTime; moved = now }
+      else if (now - moved > 1500) { fine = false; renew(c); break }
+    }
+    an.disconnect()
+    if (gen !== this.gen) return true
+    this.hush(); this.onlevel(0); this.onspeak(false)
+    if (fine && clip.error) throw clip.error
+    return fine
   }
 }
 
@@ -86,8 +157,8 @@ export interface Recording { stop(): void; ended: Promise<void>; text: Promise<s
 /** Record until stop() or until the speaker falls silent, then turn it into text. */
 export async function record(onlevel: (v: number) => void, autoStop = true): Promise<Recording> {
   const mic = await open('audio', { echoCancellation: true, noiseSuppression: true })
-  const c = audio()
-  await c.resume()
+  let c: AudioContext
+  try { c = await awake() } catch (e) { mic.getTracks().forEach(t => t.stop()); throw e }
   const src = c.createMediaStreamSource(mic), an = c.createAnalyser(), data = new Float32Array(an.fftSize)
   src.connect(an)
   const rec = new MediaRecorder(mic), parts: Blob[] = [], began = performance.now()
@@ -98,7 +169,7 @@ export async function record(onlevel: (v: number) => void, autoStop = true): Pro
     const v = level(an, data), now = performance.now()
     onlevel(Math.min(1, v * 8))
     if (v > 0.015) { heard = true; quiet = now }
-    if (autoStop && (now - began > 60000 || (heard ? now - quiet > 1500 : now - began > 8000))) stop()
+    if (autoStop && (now - began > 60000 || (heard ? now - quiet > 900 : now - began > 8000))) stop()
   }, 60)
   rec.ondataavailable = e => { if (e.data.size) parts.push(e.data) }
   const text = new Promise<string>((ok, no) => {

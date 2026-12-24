@@ -11,6 +11,8 @@ _asr = ThreadPoolExecutor(1, thread_name_prefix="asr")
 _say = threading.Semaphore(3)
 MAC = sys.platform == "darwin"                     # speech and OCR come with macOS; elsewhere they are left out
 # Subtitle credits that Whisper learned from videos and invents on noise.
+LIVE = config.MODELS / "asr" / "Qwen3-ASR-0.6B-8bit"   # Apache-2.0; for the microphone: a tenth of the time Whisper needs, but no timestamps
+_live = None
 GHOST = re.compile(r"请不吝点赞|打赏支持明镜|字幕由.{0,12}(?:提供|制作)|^以下是普通话的句子")
 
 
@@ -37,10 +39,47 @@ def _transcribe(pcm, repo, prompt):
                                   condition_on_previous_text=False, no_speech_threshold=0.5)
 
 
+def quick_ear() -> bool:
+    return tts.ready() and LIVE.exists()
+
+
+def _listen(pcm, names) -> str:
+    global _live
+    if _live is None:
+        from mlx_audio.stt.utils import load_model
+        _live = load_model(LIVE)
+    # The language is left open on purpose: told that it is Chinese, the model reads the names out when there is only noise.
+    text = _live.generate(pcm, max_tokens=60 + 12 * len(pcm) // 16000, hotwords=list(names) or None).text.strip()
+    heard = [w for w in re.split(r"[,，、。\s]+", text) if w]
+    return "" if len(heard) > 2 and heard == list(names)[:len(heard)] else text
+
+
+def warm():
+    """Load speech recognition before anybody talks: the first sentence took three seconds."""
+    if quick_ear():
+        import numpy as np
+        try:
+            return _asr.submit(_listen, np.zeros(16000, np.float32), ()).result()
+        except Exception as e:
+            print("快速语音识别没有启动，改用 Whisper：", type(e).__name__, e)
+    if MAC:
+        import numpy as np
+        _asr.submit(_transcribe, np.zeros(16000, np.float32), config.load()["whisper"], None).result()
+
+
 def _pcm(p: Path):
     """16 kHz mono samples, or None when there is nothing to hear: recognisers invent sentences on silence."""
+    import wave
     import numpy as np
-    raw = run("ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{p}", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-")
+    raw = None
+    try:                                           # a phone call sends just this format: no need to start ffmpeg
+        with wave.open(str(p), "rb") as w:
+            if (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2):
+                raw = w.readframes(w.getnframes())
+    except (wave.Error, EOFError):
+        pass
+    if raw is None:
+        raw = run("ffmpeg", "-v", "error", "-nostdin", "-i", f"file:{p}", "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-")
     pcm = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
     if len(pcm) < 1600 or float(np.sqrt((pcm ** 2).mean())) < 5e-4:
         return None
@@ -160,8 +199,8 @@ class SpeechError(RuntimeError):
 
 def _relay(s, path, **kw):
     try:
-        r = httpx.post(config.v1(s["speech_url"]) + path, headers={"Authorization": f"Bearer {s['speech_key']}"},
-                       timeout=httpx.Timeout(60, connect=8), **kw)
+        r = config.net().post(config.v1(s["speech_url"]) + path, headers={"Authorization": f"Bearer {s['speech_key']}"},
+                              timeout=httpx.Timeout(60, connect=8), **kw)
     except httpx.HTTPError as e:
         raise SpeechError(f"连不上语音服务：{type(e).__name__}") from e
     if r.status_code != 200:
@@ -169,7 +208,8 @@ def _relay(s, path, **kw):
     return r
 
 
-def say(text: str, gone: threading.Event | None = None) -> tuple[bytes, str]:
+def say(text: str, gone: threading.Event | None = None, emit=None) -> tuple[bytes, str]:
+    """The whole sentence, or, with `emit(rate, pcm)` and a voice of this machine, pieces of it as they are made and then b""."""
     s = config.load()
     if config.relay_speech(s):
         r = _relay(s, "/tts", json={"text": text, "voice_id": s["speech_voice"], "language": "zh"})
@@ -180,9 +220,18 @@ def say(text: str, gone: threading.Event | None = None) -> tuple[bytes, str]:
         except RuntimeError as e:                  # another voice would pass for Charon: stay silent and say why
             raise SpeechError(str(e)) from e
     if s["speaker"] and tts.ready():
+        made = []
+
+        def out(rate, pcm):
+            made.append((rate, b"" if emit else pcm))
+            if emit:
+                emit(rate, pcm)
         try:
-            return tts.submit(text, s["speaker"], gone).result(), "audio/wav"
+            tts.submit(text, s["speaker"], gone, out).result()
+            return (b"" if emit or not made else tts.as_wav(made[0][0], b"".join(p for _, p in made))), "audio/wav"
         except Exception as e:                     # a plain voice is better than none
+            if emit and made:                      # but not a second voice in the middle of a sentence
+                raise SpeechError(f"朗读中断：{type(e).__name__}") from e
             print("真人声朗读失败，改用系统声音：", type(e).__name__, e)
     return speak(text, s["voice"], s["speech_rate"]), "audio/wav"
 
@@ -191,6 +240,14 @@ def hear(p: Path, names=()) -> str:
     """What was just said into the microphone."""
     s = config.load()
     if not config.relay_speech(s):
+        if quick_ear():
+            pcm = _pcm(p)
+            if pcm is None:
+                return ""
+            try:
+                return _asr.submit(_listen, pcm, names).result()
+            except Exception as e:                 # slower is better than deaf
+                print("快速语音识别失败，改用 Whisper：", type(e).__name__, e)
         return "".join(x["text"] for x in transcribe(p, names))
     import wave
     pcm = _pcm(p)

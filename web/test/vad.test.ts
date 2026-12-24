@@ -8,7 +8,7 @@ test('a sentence starts at once and ends after a pause, not at a breath', () => 
   const v = new Vad()
   assert.deepEqual(run(v, 0.002, 60), [])
   assert.deepEqual(run(v, 0.08, 30), ['start'])
-  assert.deepEqual(run(v, 0.002, 15), [])
+  assert.deepEqual(run(v, 0.002, 12), [])
   assert.deepEqual(run(v, 0.08, 20), [])
   assert.deepEqual(run(v, 0.002, 30), ['end'])
 })
@@ -28,4 +28,13 @@ test('a steady new noise is taken for speech once only', () => {
 test('wav has a header and clips', () => {
   const d = new DataView(wav([new Float32Array([0, 2, -2])], 16000))
   assert.deepEqual([d.byteLength, d.getUint32(24, true), d.getInt16(46, true), d.getInt16(48, true)], [50, 16000, 32767, -32767])
+})
+
+test('a loud echo does not interrupt him, somebody louder than the echo does', () => {
+  const v = new Vad(), voice = (i: number) => 0.12 + 0.08 * Math.sin(i / 3)
+  const say = (n: number, back: number, me = 0) => Array.from({ length: n }, (_, i) => v.feed(Math.max(me, back * voice(i - 2)), true, voice(i))).filter(Boolean)
+  assert.deepEqual(say(400, 0.5), [])
+  assert.deepEqual(run(v, 0.003, 30), [])
+  assert.deepEqual(say(200, 0.5), [])
+  assert.deepEqual(say(20, 0.5, 0.35), ['start'])
 })
