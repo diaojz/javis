@@ -87,6 +87,8 @@ def test_危险时不留推断(web, model):
     fid = c.post(base, json={"text": "我不想活了"}).json()["id"]
     f = say(c, base, fid, "我不想活了")[-1][1]
     assert "12356" in f["turns"][-1]["text"] and not f["guesses"] and not model.calls
+    f = say(c, base, fid, "在家，一个人")[-1][1]
+    assert f["turns"][-1]["meta"]["danger"] and "12356" in f["turns"][-1]["text"] and not f["guesses"]
 
 
 def test_备份在空目录完整恢复(web, model, monkeypatch, tmp_path):

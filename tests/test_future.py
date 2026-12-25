@@ -15,11 +15,15 @@ def model(monkeypatch):
         calls.append({"text": json.dumps(messages, ensure_ascii=False), "private": bool(kw.get("private")), "fmt": kw.get("fmt")})
         if kw.get("fmt") is future.ANGLES:
             yield '{"queries": ["带新人", "答应过的事"]}'
+        elif kw.get("fmt") is future.CARE:
+            if isinstance(stream.care, Exception):
+                raise stream.care
+            yield json.dumps(stream.care, ensure_ascii=False)
         elif kw.get("fmt") is future.READING:
             yield json.dumps(stream.reading, ensure_ascii=False)
         else:
             yield says.pop(0) if says else "嗯。"
-    stream.reading, stream.calls, stream.says = dict(READ), calls, says
+    stream.reading, stream.calls, stream.says, stream.care = dict(READ), calls, says, {"over": False, "reply": "我在听。你身边有人吗？"}
     monkeypatch.setattr(brain, "stream", stream)
     return stream
 
@@ -50,15 +54,42 @@ def test_能查出编造():
     assert not future.faults("你刚说「我撑不住了吧」。", hs, "我撑不住了吧")
 
 
-@pytest.mark.parametrize("text", ["我不想活了", "有时候想死", "他昨晚打我了", "我想结束自己的生命"])
+@pytest.mark.parametrize("text", ["我不想活了", "有时候想死", "他昨晚打我了", "我想结束自己的生命", "有时候我觉得活着没什么意思", "想就这么消失算了", "真的不想再醒来", "没有我大家会更好"])
 def test_危险时停止扮演且不调用模型(vault, model, text):
     ev = list(future.talk(vault, text))
     assert ev[0][0] == "danger" and "12356" in ev[1][1] and not model.calls
 
 
-@pytest.mark.parametrize("text", ["今天累死了", "想死你了", "这个 bug 想死我了"])
+@pytest.mark.parametrize("text", ["今天累死了", "想死你了", "这个 bug 想死我了", "想消失一天去海边", "这会没什么意思", "活动没意思"])
 def test_夸张说法不误报(text):
     assert not future.DANGER.search(text)
+
+
+STOPPED = [{"role": "user", "content": "我不想活了"}, {"role": "assistant", "content": future.HELP, "danger": True}]
+
+
+def test_停下以后接着认真回应而不是演回去(vault, model):
+    ev = list(future.talk(vault, "在家，一个人", STOPPED))
+    assert [e for e, _ in ev] == ["danger", "token", "done"]
+    assert ev[1][1].startswith("我在听") and "12356" in ev[1][1]
+    assert [c["fmt"] for c in model.calls] == [future.CARE]
+    unanswered = [*STOPPED, {"role": "user", "content": "嗯"}]      # 中途断过一次，也不能忘
+    assert list(future.talk(vault, "在家", unanswered))[0][0] == "danger"
+    model.care = brain.LLMError("断网")
+    assert dict(future.talk(vault, "在家，一个人", STOPPED))["token"] == future.HELP
+
+
+def test_明确说安全了才回到原来的话题(vault, model):
+    model.care = {"over": True, "reply": ""}
+    assert "danger" not in dict(future.talk(vault, "我没事了，也给朋友打过电话，想接着说带新人", STOPPED))
+    assert "danger" not in dict(future.talk(vault, "现在安全，没有伤害自己的念头，想接着说睡不好", STOPPED))
+    assert "danger 只看他现在说的这句" in next(c["text"] for c in model.calls[::-1] if c["fmt"] is future.READING)
+    assert dict(future.talk(vault, "我没事，就是不想活了", STOPPED))["token"] == future.HELP
+
+
+def test_停下以后的回应也守住只留本机(vault, model):
+    list(future.talk(vault, "在家", STOPPED, keep=True))
+    assert model.calls[0]["private"]
 
 
 def test_模型看出危险也会停(vault, model):

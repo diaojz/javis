@@ -112,7 +112,7 @@ def forget(pid: str, fid: int):
 
 def _speak(v, f, text):
     fid, now = f["id"], time.time()
-    past = v.db.execute("SELECT id,role,text,ts FROM fog_turns WHERE fog=? ORDER BY id", (fid,)).fetchall()
+    past = v.db.execute("SELECT id,role,text,ts,meta FROM fog_turns WHERE fog=? ORDER BY id", (fid,)).fetchall()
     # Interrupted before an answer came, and asked again: the same words are not said twice.
     if past and past[-1]["role"] == "user" and past[-1]["text"] == text:
         past = past[:-1]
@@ -120,7 +120,7 @@ def _speak(v, f, text):
     else:
         _write(v, ("INSERT INTO fog_turns(fog,role,text,ts) VALUES(?,'user',?,?)", (fid, text, now)), ("UPDATE fogs SET seen=? WHERE id=?", (now, fid)))
     today = f"{datetime.now():%Y-%m-%d}"
-    history = [{"role": r["role"], "content": (f"（{d} 说的）" if r["role"] == "user" and (d := f"{datetime.fromtimestamp(r['ts']):%Y-%m-%d}") != today else "") + r["text"]} for r in past]
+    history = [{"role": r["role"], "content": (f"（{d} 说的）" if r["role"] == "user" and (d := f"{datetime.fromtimestamp(r['ts']):%Y-%m-%d}") != today else "") + r["text"], "danger": bool(json.loads(r["meta"]).get("danger"))} for r in past]
     denied = [r[0] for r in v.db.execute("SELECT text FROM fog_guesses WHERE fog=? AND agreed=0", (fid,))]
     hits, reading, danger, out = [], {}, False, ""
     for ev, d in future.talk(v, text, history, keep=bool(f["private"]), denied=denied):
