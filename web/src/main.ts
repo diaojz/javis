@@ -1,4 +1,5 @@
 import './style.css'
+import './future.css'
 import { chat, del, get, patch, post, raw, DEMO, KIND } from './api'
 import type { Atlas, Job, Memory, Mode, Stats, System, Turn } from './api'
 import { act, clock, h, modal, num, toast } from './dom'
@@ -21,6 +22,7 @@ import { echoes } from './echo'
 import { audio, awake, listening, record, Speaker } from './voice'
 import type { Recording } from './voice'
 import { Call } from './call'
+import { Future } from './future'
 
 const app = document.getElementById('app')!
 const NONE: Stats = { chunks: 0, chars: 0, first: null, last: null, docs: 0, messages: 0, people: 0, kinds: {}, months: [], bytes: 0, people_top: [], inbox: '' }
@@ -81,7 +83,7 @@ machine.onchange = s => {
     insets()
   }
   tooltip(s.modal ? null : s.hover?.kind === 'memory' ? s.hover : s.hover ? null : chosen())
-  document.body.classList.toggle('apart', s.open); document.body.classList.toggle('away', s.away)
+  document.body.classList.toggle('apart', s.open); document.body.classList.toggle('away', s.away); future.air()
 }
 
 // ---------------------------------------------------------------- shell
@@ -144,10 +146,11 @@ function gestureGuide() {
   m.addEventListener('close', read)
 }
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': '对话对象' },
-  (['jarvis', 'twin'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m; void history().catch(oops) } } })))
+  (DEMO ? ['jarvis', 'twin'] : ['jarvis', 'twin', 'future'] as Mode[]).map(m => h('button', { type: 'button', 'data-m': m, onclick: () => { if (m !== mode) { mode = m as Mode; void history().catch(oops) } } })))
 const foldBtn = h('button', { type: 'button', class: 'ghost', 'aria-expanded': 'true', onclick: () => { fold(true); talkTab.focus() } }, '收起')
+const clearBtn = h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空')
 const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventDefault(); if (answering) answering.abort(); else void ask(input.value) } },
-  h('div', { class: 'row' }, modes, h('button', { type: 'button', class: 'ghost clear', onclick: clearLog }, '清空'), foldBtn), callHint, input,
+  h('div', { class: 'row' }, modes, clearBtn, foldBtn), callHint, input,
   h('div', { class: 'row' }, callBtn, mic, voiceBtn, sfxBtn, handBtn, h('span', { class: 'grow' }), send))
 const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
 const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
@@ -181,7 +184,10 @@ function guide() {
   placeText.textContent = stop ? worn === 'suit' ? `守汐悬在岸边。${how}，走到它面前。` : `种子醒着。${how}，让它长成树。` : `你的记忆长在这颗星球上。${how}，降落到水边。`
   onBtn.textContent = stop ? worn === 'suit' ? '走近它' : '让它生长' : '降落'; skipBtn.textContent = worn === 'suit' ? '直接到面前' : '直接到树下'
 }
-const shell = [h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn, backBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint, voyage]
+const future = new Future({ sky, log, pid: () => ctx.pid, open: id => void openMemory(id), ask: t => void ask(t), busy: () => !!answering,
+  go: id => { mode = 'future'; fold(false); if (machine.state.away) machine.send({ t: 'overview' }); void history(id).catch(oops) } })
+document.getElementById('sky')!.after(future.veil.canvas)
+const shell = [future.lights.box, h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn, backBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint, voyage]
 sky.blocks = [tip, talk]
 if (DEMO) {                                        // speech needs the local backend
   callBtn.hidden = mic.hidden = voiceBtn.hidden = true
@@ -229,7 +235,7 @@ speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + 
 function insets() {
   const wide = innerWidth > 900, w = innerWidth > 1180 ? 384 : 330
   const left = wide ? (drawer.hidden ? 130 : w + 140) : 0, right = wide && !talk.hidden ? w + 40 : 0, bottom = wide || talk.hidden ? 0 : innerHeight * 0.5, top = wide ? 0 : DEMO ? 192 : 160   // the header and the menu
-  sky.setInset(left, right, bottom, top)
+  sky.setInset(left, right, bottom, top); future.veil.at = (left - right) / 2 / innerHeight
 }
 addEventListener('resize', insets)
 
@@ -250,7 +256,8 @@ async function boot() {
   speaker.whole = s.speech.gemini
   llm.classList.toggle('bad', !s.llm.ok || s.llm.fallback)
   hud.set({ 模型: s.llm.model, 语音: s.speech.relay || s.speech.gemini ? `云端 ${s.settings.speech_voice}` : '本机' })
-  modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = `${p.name}的分身`
+  modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = '分身'; modes.children[1].setAttribute('title', `${p.name}的分身`)
+  if (!DEMO) { modes.children[2].textContent = '2030'; modes.children[2].setAttribute('title', '2030 年的你'); await future.load().catch(oops) }
   mask.wear(p.id)
   await refresh()
   await history()
@@ -290,6 +297,7 @@ async function poll() {
 }
 
 function welcome() {
+  future.clear()
   ctx.pid = drawnPid = ''; clearTimeout(pollTimer); sky.locked = true
   if (!machine.state.away) machine.send({ t: 'depart', by: 'ui' })
   sky.load({ total: 0, clusters: [], edges: [], points: [] }, 190); sky.setInset(0, 0, 0); hud.clear()
@@ -429,11 +437,14 @@ function cited(text: string, ids: number[]): Node[] {
 const bubble = (role: Turn['role'], ...kids: (Node | string)[]) => h('div', { class: 'turn ' + role }, ...kids)
 const bottom = () => { log.scrollTop = log.scrollHeight }
 
-async function history() {
+async function history(thread?: number | null) {
   answering?.abort(); speaker.stop()
   const pid = ctx.pid, m = mode
   modes.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === m)))
   input.placeholder = m === 'twin' ? `和${ctx.persona.name}的分身聊聊` : '问问你的记忆，或说「记住……」'
+  clearBtn.textContent = m === 'future' ? '另说一件' : '清空'
+  if (m === 'future') { input.placeholder = '说一件还没想明白的事'; return future.enter(thread) }
+  future.leave()
   const ts = await get<Turn[]>(`/p/${pid}/dialog?mode=${m}`)
   if (pid !== ctx.pid || m !== mode) return
   log.replaceChildren(...ts.map(t => bubble(t.role, ...(t.role === 'user' ? [t.text] : cited(t.text, t.sources)))))
@@ -452,6 +463,7 @@ function intro() {
 }
 
 function clearLog() {
+  if (mode === 'future') { answering?.abort(); speaker.stop(); void future.enter(null).then(() => input.focus()).catch(oops); return }
   const m = modal('清空对话？', h('p', {}, '只删除当前这组聊天内容，导入的记忆不受影响。'), h('div', { class: 'row end' }, h('button', { class: 'danger', onclick: act(async () => {
     answering?.abort(); await del(`/p/${ctx.pid}/dialog?mode=${mode}`); m.close(); await history()
   }) }, '清空')))
@@ -462,6 +474,15 @@ async function ask(raw: string, live = false) {
   if (!text || answering) return
   speaker.stop()
   const my = answering = new AbortController(), pid = ctx.pid
+  if (mode === 'future') {
+    input.value = ''; grow(); send.textContent = '停止'; callState(); stageVoice('think'); energy(0.35)
+    const said = await future.say(text, my.signal)
+    if (said) unheard = ''
+    if (answering !== my) return
+    answering = null; send.textContent = '发送'; stageVoice('idle'); energy(0); callState(); future.settled()
+    if (said && (aloud || live) && !my.signal.aborted) { speaker.push(said); speaker.flush() }
+    return
+  }
   const body = h('div', { class: 'answer' }), status = h('p', { class: 'hint' }, '正在翻找记忆'), out = bubble('assistant', body, status)
   log.querySelector('.intro')?.remove()
   const asked = bubble('user', text), loud = aloud || live

@@ -14,7 +14,7 @@ export interface Portrait { summary: string; facts: Claim[]; traits: Claim[]; va
 export interface Distill { state: 'running' | 'done' | 'failed'; step: string; progress: number; error: string }
 export interface Interview { groups: { name: string; items: { q: string; done: boolean }[] }[]; done: number; total: number }
 export interface Turn { id: number; role: 'user' | 'assistant'; text: string; sources: number[]; ts: number }
-export type Mode = 'jarvis' | 'twin'
+export type Mode = 'jarvis' | 'twin' | 'future'
 
 /** True only in the public showcase build (`npm run build:demo`). */
 export const DEMO = import.meta.env.MODE === 'demo'
