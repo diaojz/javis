@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
-from . import atlas, brain, config, demo, embed, handoff, ingest, media, mock, pack, store, tts
+from . import atlas, brain, config, demo, embed, fog, handoff, ingest, media, mock, pack, store, tts
 
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 
@@ -554,6 +554,7 @@ def ask(pid: str, b: Search):
     return sse(brain.ask(V(pid), b.text.strip(), b.web, b.kind or None, b.person or None))
 
 
+app.include_router(fog.router)
 if config.WEB.exists():
     app.mount("/", StaticFiles(directory=config.WEB, html=True))
 
