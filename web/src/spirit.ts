@@ -109,7 +109,7 @@ const vec = (v: THREE.Vector3) => `vec3(${v.toArray().map(n => n.toFixed(4)).joi
 const RIVER = new THREE.Vector3().crossVectors(dir(30, 2), dir(2, 24)).normalize()
 
 /** The valley: a river of stars, worlds in the sky, rocks that float over the lagoon and let their water go, clouds beneath them, and what glows on the shore. */
-export function vale(h: Host): { parts: THREE.Object3D[]; spare: Thin[] } {
+export function vale(h: Host): { parts: THREE.Object3D[]; spare: Thin[]; paint: (gl: THREE.WebGLRenderer) => void } {
   const parts: THREE.Object3D[] = [], spare: Thin[] = [], add = <T extends THREE.Object3D>(o: T) => { parts.push(o); return o }, SEA = GROUND - 0.15
   const over: Partial<THREE.ShaderMaterialParameters> = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide }
 
@@ -119,7 +119,7 @@ export function vale(h: Host): { parts: THREE.Object3D[]; spare: Thin[] } {
 void main(){ float a=(vU.x-0.5)*6.2831853, e=(vU.y-0.5)*3.1415927; vec3 d=vec3(sin(a)*cos(e),sin(e),cos(a)*cos(e)); float w=fbm(d*3.1+4.0), b=dot(d,RIVER)+(w-0.5)*0.20, in_=exp(-b*b*30.0), core=exp(-b*b*150.0), n=fbm(d*7.5+w*2.0), dust=smoothstep(0.44,0.64,fbm(d*5.2+vec3(9.0,3.0,1.0)+n*0.9))*exp(-pow(b*5.5+0.12,2.0));
   gl_FragColor=vec4((vec3(0.030,0.13,0.50)*in_*(0.35+1.5*n*n*1.6)+vec3(0.12,0.25,0.68)*core*smoothstep(0.36,0.72,n)*0.85+vec3(0.18,0.07,0.38)*in_*smoothstep(0.50,0.75,w)*0.45)*(1.0-0.90*dust),1.0-0.65*dust); }`, { blending: THREE.NoBlending }))
   brush.frustumCulled = false; painter.add(brush); h.u.uRiver = { value: map.texture }
-  const sky = add(h.put(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), h.material('varying vec3 vD; void main(){ vD=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.0); gl_Position=vec4(position.xy,1.0,1.0); }',
+  add(h.put(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), h.material('varying vec3 vD; void main(){ vD=transpose(mat3(viewMatrix))*vec3((position.x+projectionMatrix[2][0])/projectionMatrix[0][0],(position.y+projectionMatrix[2][1])/projectionMatrix[1][1],-1.0); gl_Position=vec4(position.xy,1.0,1.0); }',
     `${NOISE} uniform sampler2D uRiver; uniform float uTime,uGrow,uFocus; varying vec3 vD; const vec3 RIVER=${vec(RIVER)};
 vec4 rnd(ivec3 k){ return vec4(texelFetch(uNoise,k&63,0).x,texelFetch(uNoise,(k.yzx+17)&63,0).x,texelFetch(uNoise,(k.zxy+37)&63,0).x,texelFetch(uNoise,(k+29)&63,0).x); }
 vec3 stars(vec3 d, float n, float few, float px){ vec3 p=d*n, i=floor(p); vec4 r=rnd(ivec3(i)); if(r.w<few) return vec3(0.0); vec3 at=i+0.2+0.6*r.xyz; float size=max(px*n*0.85,0.02), q=length(p-at*dot(p,p)/max(1.0,dot(at,p)))/size, m=pow(fract(r.x*7.7+r.y*3.1),5.0);
@@ -140,7 +140,7 @@ void main(){ vec3 d=normalize(vD); float up=max(d.y,0.0), px=length(fwidth(d))*0
   orb(c,d,${vec(dir(148, 17))},0.170,normalize(vec3(-0.6,0.5,0.3)),31.0,1.0); orb(c,d,${vec(dir(100, 24))},0.045,normalize(vec3(0.3,0.6,0.5)),41.0,0.0);
   float on=smoothstep(0.55,1.0,uGrow); gl_FragColor=vec4(c*on*mix(1.0,0.45,uFocus),on*smoothstep(-0.02,0.01,d.y)); }`, { ...over, side: THREE.FrontSide })), -2))
   // Also after the graphics card was lost and came back.
-  sky.onBeforeRender = gl => { const kept = gl.properties.get(map) as { __webglFramebuffer?: unknown }; if (kept.__webglFramebuffer) return; const old = gl.getRenderTarget(); gl.setRenderTarget(map); gl.render(painter, eye); gl.setRenderTarget(old) }
+  const paint = (gl: THREE.WebGLRenderer) => { const kept = gl.properties.get(map) as { __webglFramebuffer?: unknown }; if (kept.__webglFramebuffer) return; const old = gl.getRenderTarget(); gl.setRenderTarget(map); gl.render(painter, eye); gl.setRenderTarget(old) }
 
   // Floating rocks. x y z, width, depth, seed.
   const isles = [[-13.5, 1.5, -15, 2.5, 3.6, 1], [13.8, 2.7, -14.5, 2.2, 3.4, 2], [-24, 4.4, -29, 3.9, 6.0, 3], [23, 1.1, -30, 4.6, 4.4, 4], [4.5, 6.6, -34, 3.0, 4.8, 5], [17, 2.4, 10, 2.8, 4.0, 6], [-17.5, 3.4, 9, 2.6, 4.2, 7], [-3, 2.6, 25, 3.8, 5.0, 8], [-8.5, 0.5, -27, 1.7, 2.0, 9], [9.2, 0.2, -23, 1.5, 1.8, 10]]
@@ -211,5 +211,5 @@ void main(){ float t=position.x; vec3 p=on(t); vec4 m=viewMatrix*vec4(p,1.0); ve
     // The light they throw on the ground around them.
     const flat = quads(N, [['at', a, 4], ['kind', b, 2]]); add(dry(h.put(new THREE.Mesh(flat, h.material('attribute vec4 at; attribute vec2 kind; varying vec2 vP; varying vec3 vC; varying float vA; void main(){ vP=position.xy; vec3 p=at.xyz+vec3(position.x,0.0,position.y)*at.w*3.4; p.y+=0.045; vA=smoothstep(0.85,1.1,uGrow)*uFade*mix(1.0,0.3,uFocus); vC=kind.y<0.45?vec3(0.05,0.62,0.95):kind.y<0.75?vec3(0.55,0.16,1.0):vec3(0.16,0.30,1.0); gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0); }',
       'varying vec2 vP; varying vec3 vC; varying float vA; void main(){ float d=length(vP); if(d>1.0) discard; gl_FragColor=vec4(vC*vA*0.11*(exp(-d*d*4.0)-0.018),1.0); }', { side: THREE.DoubleSide })), 1))) }
-  return { parts, spare }
+  return { parts, spare, paint }
 }

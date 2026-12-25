@@ -433,9 +433,10 @@ export class Stage {
     this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
     this.planet.u.uRise.value = this.rise
     this.pace.begin()
+    this.shadows.ready(this.gl)
     if (this.tree.casts && this.tree.group.visible) this.shadows.draw(this.gl, this.tree.casts, this.cam.position)
     this.planet.update(this.calm ? 12 : this.time, this.cam, p, smooth((Math.min(this.born, grown) - 0.3) / 0.65), d)
-    this.planet.draw(this.gl, this.cam)
+    this.tree.paint(this.gl); this.planet.draw(this.gl, this.cam)
     // On the way to its face the figure sinks and grows; its reflection would stand beside the head, so it goes out first.
     this.planet.reflect(this.gl, this.scene, this.cam, suit ? d > 8 && d < 160 ? 1 - smooth(flight.near(p) / 0.12) : 0 : d < 160 ? 1 : 0, suit ? 0 : 0.10 * here)
     this.composer.render(dt); this.pace.end()

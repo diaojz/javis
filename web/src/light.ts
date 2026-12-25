@@ -21,7 +21,7 @@ float moonlit(vec3 p, float soft, float bias){ vec3 q=(uKeyM*vec4(p,1.0)).xyz*0.
 export class Shadows {
   private key: THREE.WebGLRenderTarget; private top: THREE.WebGLRenderTarget
   private moon = new THREE.OrthographicCamera(-HALF, HALF, HALF, -HALF, 0, FAR); private zenith = new THREE.OrthographicCamera(-HALF, HALF, HALF, -HALF, 0, FAR)
-  private n = 0; private every = 1
+  private n = 0; private every = 1; private made = false
   constructor(private u: Record<string, THREE.IUniform>) {
     const target = (size: number) => { const t = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true }); t.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType); return t }
     this.key = target(2048); this.top = target(TOP)
@@ -31,7 +31,12 @@ export class Shadows {
     for (const [c, k] of [[this.moon, 'uKeyM'], [this.zenith, 'uTopM']] as const) { c.updateMatrixWorld(); u[k].value = new THREE.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse) }
     u.uKey.value = d; u.uTop.value = this.top.depthTexture
   }
-  set(size: number, every: number) { this.every = every; this.n = 0; if (this.key.width !== size) this.key.setSize(size, size) }
+  set(size: number, every: number) { this.every = every; this.n = 0; if (this.key.width !== size) { this.key.setSize(size, size); this.made = false } }
+  /** Before the tree stands nothing casts a shadow, but the ground already asks for one: without a depth texture behind `uKey` the GPU refuses to draw the ground at all. */
+  ready(gl: THREE.WebGLRenderer) {
+    if (this.made) return
+    const old = gl.getRenderTarget(); for (const t of [this.key, this.top]) { gl.setRenderTarget(t); gl.clear() } gl.setRenderTarget(old); this.made = true
+  }
   draw(gl: THREE.WebGLRenderer, casts: THREE.Scene, eye: THREE.Vector3) {
     const old = gl.getRenderTarget(), n = this.n++
     this.u.uSeer.value.copy(eye)

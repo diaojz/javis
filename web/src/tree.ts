@@ -68,6 +68,8 @@ export class Tree {
   private wood: THREE.Object3D[] = []
   private dust: THREE.Object3D
   private valley: Thin[]
+  /** The picture of the sky that tree and planet share. */
+  readonly paint: (gl: THREE.WebGLRenderer) => void
 
   constructor() {
     const g = new THREE.BufferGeometry()
@@ -82,7 +84,7 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
   vec2 q=p+vec2(0.0,0.62+0.03*sin(uTime*0.8)); float r=length(q), th=atan(q.x,q.y), open=0.30+0.80*sqrt(clamp(r/1.15,0.0,1.0)), edge=1.12+0.10*vW-0.30*exp(-th*th*90.0)+0.02*sin(th*11.0), e=fwidth(r)*1.5;
   float leaf=smoothstep(edge,edge-e,r)*smoothstep(open,open-e/max(r,0.2),abs(th)), n=th/open*6.0, vein=smoothstep(0.12+fwidth(n),0.02,abs(fract(n)-0.5))*smoothstep(0.1,0.4,r), rim=smoothstep(edge-0.09,edge,r)+smoothstep(open-0.10/max(r,0.2),open,abs(th));
   vec3 c=mix(uHue,uHue2,r*0.5); gl_FragColor=vec4((c*(leaf*(0.16+0.30*vein+0.45*rim)+exp(-d*3.5)*0.22)+mix(c,vec3(1.0),0.6)*leaf*exp(-r*r*5.0)*(0.5+vW))*vK*(0.75+0.7*vW),1.0); }`)), 7)
-    const valley = vale(this.host); this.valley = valley.spare; this.wood = [this.buildHeart(), this.buildHalo(), ...valley.parts]; this.dust = this.buildDust()
+    const valley = vale(this.host); this.valley = valley.spare; this.paint = valley.paint; this.wood = [this.buildHeart(), this.buildHalo(), ...valley.parts]; this.dust = this.buildDust()
     this.lasting = [this.bonds.mesh, this.buds, ...this.wood, this.dust]
     this.group.add(this.bonds.mesh)
   }
