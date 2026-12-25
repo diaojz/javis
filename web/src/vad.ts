@@ -11,6 +11,9 @@ export class Vad {
   private echo = 0
   private learnt = 0
 
+  /** Frames of silence since the last word of a real sentence; 0 while he talks. At 14 the turn is over. */
+  get still() { return this.talking && this.loud >= 7 ? this.quiet : 0 }
+
   /** `over`: JARVIS is speaking, so his own echo must not count; it takes a louder and longer voice to cut in.
    *  `out`: how loud the loudspeaker is. How much of it comes back is learnt while he speaks his first words. */
   feed(v: number, over = false, out = 0): 'start' | 'end' | 'drop' | null {

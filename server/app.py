@@ -142,7 +142,7 @@ def system():
     if ps and s["active"] not in [p["id"] for p in ps]:
         s = config.save({"active": ps[0]["id"]})
     return {"personas": ps, "active": s["active"] if ps else "",
-            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "gemini": config.gemini_speech(s), "voices": media.RELAY_VOICES + tts.GEMINI_VOICES, "people": tts.people()}, "settings": public(s)}
+            "llm": llm_status(s), "speech": {"relay": config.relay_speech(s), "gemini": config.gemini_speech(s), "quick": not config.relay_speech(s) and media.quick_ear(), "voices": media.RELAY_VOICES + tts.GEMINI_VOICES, "people": tts.people()}, "settings": public(s)}
 
 
 class Settings(BaseModel):

@@ -12,6 +12,14 @@ test('a sentence starts at once and ends after a pause, not at a breath', () => 
   assert.deepEqual(run(v, 0.08, 20), [])
   assert.deepEqual(run(v, 0.002, 30), ['end'])
 })
+test('the silence after a real sentence is counted, that after a click is not', () => {
+  const v = new Vad()
+  run(v, 0.002, 30); run(v, 0.1, 20); assert.equal(v.still, 0)
+  run(v, 0.002, 7); assert.equal(v.still, 7)
+  run(v, 0.1, 1); assert.equal(v.still, 0)
+  run(v, 0.002, 14); assert.equal(v.still, 0)
+  run(v, 0.2, 5); run(v, 0.002, 7); assert.equal(v.still, 0)
+})
 test('a click is dropped', () => {
   const v = new Vad()
   assert.deepEqual([...run(v, 0.2, 5), ...run(v, 0.002, 30)], ['start', 'drop'])

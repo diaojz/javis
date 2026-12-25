@@ -18,6 +18,10 @@ export class Call {
   over: () => boolean = () => false
   /** How loud is he? */
   out: () => number = () => 0
+  /** Write a sentence down before the silence that ends it is over. Only for a quick recogniser on this machine: a pause
+   *  for breath makes it work in vain. */
+  early = false
+  private ahead: { text: Promise<string>; stop: AbortController } | null = null
   private cut = false
   private spoke = -1e9
   private vad = new Vad()
@@ -50,7 +54,7 @@ export class Call {
   stop() {
     this.gen++
     this.mic?.getTracks().forEach(t => t.stop()); void this.ctx?.close()
-    this.mic = this.ctx = null; this.kept = []
+    this.mic = this.ctx = null; this.kept = []; this.forget()
     if (this.on) { this.on = false; this.onlevel(0); this.onend() }
   }
 
@@ -63,6 +67,10 @@ export class Call {
     const over = now - this.spoke < 600, v = Math.sqrt(s / f.length), did = this.vad.feed(v, over, this.out())
     this.kept.push(f)
     if (this.vad.talking) this.onlevel(Math.min(1, v * 8))
+    if (!did && this.early) {
+      if (!this.vad.still) this.forget()               // he went on: the half sentence is worth nothing
+      else if (this.vad.still === 7 && !this.ahead) { const stop = new AbortController(); this.ahead = { text: this.text(this.kept, stop.signal), stop } }
+    }
     if (did === 'start') { this.cut = over; this.onstart() }
     else if (did) {
       this.onlevel(0)
@@ -72,11 +80,21 @@ export class Call {
     } else if (!this.vad.talking && this.kept.length > 16) this.kept.shift()       // half a second from before the first word
   }
 
-  private write(frames: Float32Array[], over: boolean) {
-    const gen = this.gen, form = new FormData()
+  private forget() { this.ahead?.stop.abort(); this.ahead = null }
+
+  private text(frames: Float32Array[], signal?: AbortSignal): Promise<string> {
+    const form = new FormData()
     form.append('file', new Blob([wav(frames, RATE)], { type: 'audio/wav' }), 'voice.wav')
+    const text = raw('POST', '/transcribe?call=1', form, signal).then(r => r.json()).then(d => String(d.text).trim())
+    text.catch(() => {})
+    return text
+  }
+
+  private write(frames: Float32Array[], over: boolean) {
+    const gen = this.gen, ahead = this.ahead?.text
+    this.ahead = null
     this.waiting++
-    const text = raw('POST', '/transcribe?call=1', form).then(r => r.json()).then(d => String(d.text).trim())
+    const text = ahead ? ahead.catch(() => this.text(frames)) : this.text(frames)
     text.catch(() => {})
     this.tail = this.tail.then(async () => {
       let t = ''

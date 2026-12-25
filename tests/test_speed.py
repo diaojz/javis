@@ -2,7 +2,7 @@
 import base64, json
 import pytest
 from fastapi.staticfiles import StaticFiles
-from server import app as api, atlas, config
+from server import app as api, atlas, config, media
 
 
 def fill(v, words=("服务器账单又涨了", "唱片还有人买吗"), sha="x"):
@@ -89,3 +89,14 @@ def test_only_hashed_files_are_kept_for_long(client, tmp_path):
         assert cc("/") == cc("/index.html") == cc("/assets/gone.js") == "no-cache"
     finally:
         api.app.router.routes.remove(mine)
+
+
+def test_only_a_quick_ear_on_this_machine_may_listen_ahead(client, monkeypatch):
+    quick = lambda: client.get("/api/system").json()["speech"]["quick"]
+    monkeypatch.setattr(media, "quick_ear", lambda: True)
+    assert quick() is True
+    monkeypatch.setattr(config, "relay_speech", lambda s: True)       # 云端听写按次计费，也多传一份声音
+    assert quick() is False
+    monkeypatch.setattr(config, "relay_speech", lambda s: False)
+    monkeypatch.setattr(media, "quick_ear", lambda: False)
+    assert quick() is False
