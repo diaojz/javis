@@ -98,3 +98,34 @@ def test_a_short_new_subject_leaves_the_private_one(client, filled, calls):
     ask(client, filled, "儿子喜欢贪吃蛇吗")
     ask(client, filled, "封面配色呢")
     assert not calls[-1][0] and "牛油果" not in calls[-1][1] and "儿子" not in calls[-1][1]
+
+
+def test_a_follow_up_on_a_private_memory_stays_here(client, filled, calls):
+    ask(client, filled, "儿子喜欢贪吃蛇吗")
+    ask(client, filled, "他还喜欢啥")
+    assert calls[-1][0] and "牛油果" in calls[-1][1]
+
+
+def test_a_private_memory_that_does_not_fit_is_left_out_of_the_recall(filled, monkeypatch):
+    config.save({"api_key": "sk-test"})
+    monkeypatch.setattr(brain.embed, "rerank", lambda q, ts: [-9.0 for _ in ts])
+    hits, private, _ = brain.recall(filled, "儿子喜欢贪吃蛇吗")
+    assert hits and not private and not any(h["private"] for h in hits)
+
+
+def test_the_reranker_only_runs_for_private_memories(vault, monkeypatch):
+    config.save({"api_key": "sk-test"})
+    monkeypatch.setattr(brain.embed, "rerank", lambda *a: pytest.fail("没有私密记忆也跑了精排"))
+    ingest.add_note(vault.id, OPEN)
+    assert brain.recall(vault, "封面配色")[0]
+
+
+def test_the_overview_counts_but_names_nobody_private(filled):
+    d = filled.add_doc(sha="y", title="t", kind="chat", source="t", meta={"tier": "local"})
+    e = filled.add_doc(sha="z", title="t", kind="chat", source="t")
+    filled.add_messages(d, [("c", "秘密的人", 1.0, "嗨")] * 3)
+    filled.add_messages(e, [("c", "老周", 1.0, "嗨"), ("c", "我", 2.0, "嗨")])
+    cloud, here = brain.overview(filled), brain.overview(filled, private=True)
+    assert "一共 5 条" in cloud and "老周 1" in cloud and "秘密的人" not in cloud and "我 1" not in cloud
+    assert "秘密的人 3" in here
+    assert cloud in brain.prompt(filled, "jarvis", "你记了多少条", [], [])[0]["content"]

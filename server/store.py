@@ -1,7 +1,7 @@
 """One vault per person: SQLite holds the truth, a usearch HNSW file is a rebuildable index."""
 import hashlib, json, re, shutil, sqlite3, threading, time, uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import jieba
 import numpy as np
 from usearch.index import Index
@@ -25,6 +25,11 @@ CJK = re.compile(r"[\u4e00-\u9fff]")
 STOP = set("的 了 是 我 你 他 她 它 们 在 和 与 有 就 都 也 不 吗 呢 吧 啊 什么 怎么 怎样 哪 哪些 哪个 谁 一个 这 那 这个 那个 "
            "我们 你们 他们 自己 过 着 被 把 给 对 跟 为 很 会 能 要 说 去 到 上 下 里 还 最 时候 有没有 是不是 多少 几 "
            "the a an is are was were of to in on and or i you he she it my me what who when where how do does did".split())
+
+MEANING = 0.6         # weight of the meaning (vectors) against the words (full text)
+OWN = 5               # places kept for what a short question finds without the one before it
+EXACT = 200_000       # up to this many chunks every vector is compared
+RECENT = re.compile("最近|近来|近期|这几天|这两天|这阵子|这段时间|目前|现在|如今|眼下|最新|上次|上一次|上回|最后一次|刚才|刚刚|前几天|前两天")
 
 
 def tokens(text: str) -> list[str]:
@@ -195,14 +200,40 @@ class Vault:
             "SELECT sender,count(*) n,min(ts),max(ts) FROM messages WHERE sender<>'' GROUP BY sender ORDER BY n DESC LIMIT ?",
             (limit,))]
 
-    def search(self, text: str, k=12, kind=None, start=None, end=None, person=None, rerank=False) -> tuple[list[dict], dict]:
+    def search(self, text: str, k=12, kind=None, start=None, end=None, person=None, rerank=False, after="") -> tuple[list[dict], dict]:
+        """`after`: the question before this one. "那后来呢？" needs it, a new subject is misled by it: so the first places go to
+        what this question finds alone, the next ones to what both find together.
+        `rerank`: judge 28 candidates with the cross-encoder and order by its `rank`; close to a second, and short notes sink."""
         t0 = time.perf_counter()
-        total = len(self.index)
-        info = {"total": total, "ms": 0.0}
-        if not total or not text.strip():
+        info = {"total": len(self.index), "ms": 0.0}
+        if not info["total"] or not text.strip():
             return [], info
+        n = max(k, 28) if rerank else k
+        out = self._find(text, n, kind, start, end, person)
+        if after:
+            both = self._find(f"{after} {text}", n, kind, start, end, person)
+            out = list({h["id"]: h for h in [*out[:OWN], *both[:OWN], *out, *both]}.values())[:n]
+        if rerank and out:
+            out = [h | {"rank": round(x, 3)} for h, x in zip(out, embed.rerank(text, [h["text"] for h in out]))]
+            out = sorted(out, key=lambda h: -h["rank"])[:k]
+        return out, info | {"ms": round((time.perf_counter() - t0) * 1000, 1)}
+
+    def _sims(self, ids, qv, want) -> list[tuple[int, float]]:
+        """The closest of these chunks, compared one by one."""
+        ids, rows = sorted(ids), []
+        for i in range(0, len(ids), 900):
+            part = ids[i:i + 900]
+            rows += self.db.execute(f"SELECT id,vec FROM chunks WHERE id IN ({','.join('?' * len(part))})", part).fetchall()
+        if not rows:
+            return []
+        sims = np.stack([np.frombuffer(r[1], np.float16) for r in rows]).astype(np.float32) @ qv
+        return [(rows[i][0], float(sims[i])) for i in np.argsort(-sims)[:want]]
+
+    def _find(self, text, k, kind, start, end, person) -> list[dict]:
+        soft = None
         if start is None and end is None:
             start, end = time_hint(text)
+            soft = time_near(text)
         where, args = [], []
         if kind:
             where.append("kind=?"); args.append(kind)
@@ -212,59 +243,58 @@ class Vault:
             where.append("ts<?"); args.append(end)
         if person:
             where.append("people LIKE ?"); args.append(f"%{person}%")
-        qv = embed.query(text)
-        t1 = time.perf_counter()
-        allowed = None
-        if where:
-            rows = self.db.execute(f"SELECT id FROM chunks WHERE {' AND '.join(where)}", args).fetchall()
-            allowed = {r[0] for r in rows}
-            if not allowed:
-                return [], info | {"ms": (time.perf_counter() - t0) * 1000}
-        want = max(60, k * 5)
+        ids_of = lambda more="", extra=(): [r[0] for r in self.db.execute(
+            "SELECT id FROM chunks WHERE " + " AND ".join([*where, "1"]) + more, (*args, *extra))]
+        allowed = set(ids_of()) if where else None
+        if where and not allowed:
+            return []
+        qv, want = embed.query(text), max(60, k * 5)
         if allowed is not None and len(allowed) <= 20000:
-            ids = sorted(allowed)          # narrow filter: exact scan beats post-filtering an ANN list
-            vecs = []
-            for i in range(0, len(ids), 900):
-                part = ids[i:i + 900]
-                vecs += self.db.execute(f"SELECT id,vec FROM chunks WHERE id IN ({','.join('?' * len(part))})", part).fetchall()
-            sims = np.stack([np.frombuffer(r[1], np.float16) for r in vecs]).astype(np.float32) @ qv
-            top = np.argsort(-sims)[:want]
-            dense = [(vecs[i][0], float(sims[i])) for i in top]
-        else:
-            m = self.index.search(qv, want if allowed is None else want * 10)
+            dense = self._sims(allowed, qv, want)
+        else:                                 # the graph search now and then misses the very best one, so compare with all while that is cheap
+            m = self.index.search(qv, want if allowed is None else want * 10, exact=len(self.index) <= EXACT)
             dense = [(int(a), 1 - float(b)) for a, b in zip(m.keys, m.distances) if allowed is None or int(a) in allowed][:want]
         terms = [t for t in dict.fromkeys(tokens(text)) if t not in STOP][:24]
         sparse = []
         if terms:
             match = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
-            sparse = [r[0] for r in self.db.execute(
-                "SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT ?", (match, want if allowed is None else want * 10))
+            sparse = [(r[0], -r[1]) for r in self.db.execute(
+                "SELECT rowid, rank FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT ?", (match, want if allowed is None else want * 10))
                 if allowed is None or r[0] in allowed][:want]
-        score, sim = {}, dict(dense)
-        for rank, (i, _) in enumerate(dense):
-            score[i] = score.get(i, 0) + 1 / (60 + rank)
-        for rank, i in enumerate(sparse):
-            score[i] = score.get(i, 0) + 1 / (60 + rank)
-        rows = self.get(sorted(score, key=score.get, reverse=True)[:want])
-        low = text.lower()
-        for i, r in rows.items():          # someone named in the question should surface
+        # Both lists on a scale of 0 to 1. Adding up places instead would lose a memory that only one of them puts first.
+        score = {}
+        if dense:
+            hi, lo = dense[0][1], dense[-1][1]
+            score = {i: MEANING * (x - lo) / max(hi - lo, 1e-6) for i, x in dense}
+        for i, x in sparse:
+            score[i] = score.get(i, 0) + (1 - MEANING) * x / max(sparse[0][1], 1e-9)
+        sim, new = dict(dense), []
+        if soft and 0 < len(inside := ids_of(" AND ts>=? AND ts<?", soft)) <= 20000:
+            for i, x in self._sims(inside, qv, 20):
+                sim.setdefault(i, x); score.setdefault(i, 0.0)
+            for i in score.keys() & set(inside):
+                score[i] += 0.35
+        elif RECENT.search(text):             # "最近在忙什么": the latest ones join, and newer beats older
+            new = ids_of(" AND ts<=? ORDER BY ts DESC LIMIT 12", (time.time(),))
+            pool = {*sorted(score, key=score.get, reverse=True)[:28], *new}
+            when = {i: r["ts"] or 0 for i, r in self.get(list(pool)).items()}
+            for n, i in enumerate(sorted(when, key=when.get, reverse=True)):
+                score[i] = score.get(i, 0) + 0.5 * (1 - n / len(when))
+        rows, low = self.get(list(score)), text.lower()
+        for i, r in rows.items():             # someone named in the question: a nudge, or their chats bury everything else
             if any(len(p) > 1 and p.lower() in low for p in r["people"]):
-                score[i] += 0.006
+                score[i] += 0.04
         out, seen = [], set()
-        for i in sorted(rows, key=score.get, reverse=True):
+        order = sorted(rows, key=score.get, reverse=True)
+        for i in dict.fromkeys([*order[:OWN], *new[:4], *(i for i, _ in sparse[:3]), *order]):       # places of their own: the very latest, and the rare word
             key = re.sub(r"\W", "", rows[i]["text"])[:80]
             if key in seen:
                 continue
             seen.add(key)
             out.append(rows[i] | {"score": round(score[i], 5), "sim": round(sim.get(i, 0.0), 4)})
-            if len(out) >= (max(k, 28) if rerank else k):
+            if len(out) >= k:
                 break
-        if rerank and len(out) > 1:
-            for h, x in zip(out, embed.rerank(text, [h["text"] for h in out])):
-                h["rank"] = round(x, 3)
-            out = sorted(out, key=lambda h: -h["rank"])[:k]
-        now = time.perf_counter()
-        return out, info | {"ms": round((now - t0) * 1000, 1), "search_ms": round((now - t1) * 1000, 1)}
+        return out
 
     def stats(self) -> dict:
         db = self.db
@@ -313,6 +343,41 @@ def time_hint(q: str):
     if "这个月" in q or "本月" in q:
         return span(now.year, now.month)
     return None, None
+
+
+_TENS = re.compile(r"[一二三四五六七八九十]{1,3}(?=\s*[月日号])")
+
+
+def _digits(m) -> str:
+    a, ten, b = m[0].partition("十")
+    n = lambda c, other: "一二三四五六七八九".find(c) + 1 if c else other
+    return str(n(a, 1) * 10 + n(b, 0) if ten else n(a, 0)) if len(a) < 2 and len(b) < 2 else m[0]
+
+
+def time_near(q: str, now=None):
+    """Dates said without a year ('12月3日', '昨天', '上周', '10月'): an epoch range to prefer, not to insist on."""
+    now, q = now or datetime.now(), _TENS.sub(_digits, q)
+    today = datetime(now.year, now.month, now.day)
+    days = lambda a, n=1: (a.timestamp(), (a + timedelta(days=n)).timestamp())
+    if m := re.search(r"(?<!\d)(1[0-2]|0?[1-9])\s*月\s*(3[01]|[12]\d|0?[1-9])\s*[日号]", q):
+        y = re.search(r"(?<!\d)((?:19|20)\d{2})\s*年", q)
+        year = int(y[1]) if y else now.year - ("去年" in q)
+        try:
+            a = datetime(year, int(m[1]), int(m[2]))
+            return days(a if y or a <= now else a.replace(year=year - 1))
+        except ValueError:
+            return None
+    for w, n in (("大前天", 3), ("前天", 2), ("昨天", 1), ("昨晚", 1), ("今天", 0), ("今早", 0), ("今晚", 0)):
+        if w in q:
+            return days(today - timedelta(days=n))
+    monday = today - timedelta(days=today.weekday())
+    if m := re.search(r"(上|这|本)个?(?:周|星期|礼拜)", q):
+        return days(monday - timedelta(days=7 * (m[1] == "上")), 7)
+    if (m := re.search(r"(?<!\d)(1[0-2]|0?[1-9])\s*月(?!亮)", q)) and time_hint(q)[0] is None:
+        mo = int(m[1])
+        y = now.year - (mo > now.month)
+        return datetime(y, mo, 1).timestamp(), datetime(y + mo // 12, mo % 12 + 1, 1).timestamp()
+    return None
 
 
 # ---- registry

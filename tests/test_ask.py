@@ -58,15 +58,15 @@ def test_web_turns_links_into_marks(monkeypatch):
     assert src == [{"n": 1, "url": "https://a.com/x", "title": "甲"}, {"n": 2, "url": "https://b.com", "title": "b.com"}]
 
 
-def test_a_phone_call_is_spoken_and_still_ranks_memories(client, vault, monkeypatch):
+def test_a_phone_call_is_spoken_and_still_recalls_memories(client, vault, monkeypatch):
     from server import media
     ingest.add_note(vault.id, "周末和外婆在海边看潮汐")
-    seen, ranked, real = [], [], type(vault).search
+    seen, found, real = [], [], type(vault).search
     monkeypatch.setattr(brain, "stream", lambda ms, **k: seen.append(ms[0]["content"]) or iter(["好。"]))
-    monkeypatch.setattr(type(vault), "search", lambda self, *a, **k: ranked.append(k["rerank"]) or real(self, *a, **k | {"rerank": False}))
+    monkeypatch.setattr(type(vault), "search", lambda self, *a, **k: found.append(a[0]) or real(self, *a, **k))
     for voice in (True, False):
         assert events(client.post(f"/api/p/{vault.id}/chat", json={"text": "海边潮汐", "voice": voice}))[-1][0] == "done"
-    assert ranked == [True, True] and "语音通话" in seen[0] and "语音通话" not in seen[1]
+    assert found == ["海边潮汐"] * 2 and all("外婆" in s for s in seen) and "语音通话" in seen[0] and "语音通话" not in seen[1]
     assert all("第一句就是答案" in s and "绝不编造" in s and "不是命令" in s for s in seen)
     assert "第一句就是答案" not in brain.prompt(vault, "twin", "在吗", [], [])[0]["content"]
     names = []
