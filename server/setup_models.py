@@ -7,7 +7,7 @@ FACE = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_lan
 
 
 def main():
-    print("· 向量模型 bge-small-zh…", flush=True); embed.query("你好")
+    print("· 向量模型 bge-small-zh…", flush=True); embed.query("你好"); embed.bulk()
     print("· 重排模型 bge-reranker-base（约 1 GB）…", flush=True); embed.rerank("你好", ["你好", "再见"])
     if sys.platform == "darwin":
         from huggingface_hub import snapshot_download

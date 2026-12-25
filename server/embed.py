@@ -22,12 +22,55 @@ def _norm(v):
     return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
 
 
+MANY = 64                                          # fewer texts are done on the CPU before it is worth asking the GPU
+_fast, _asked = None, False
+
+
+def bulk():
+    """The same model on the Apple GPU: the same vectors, several times as fast. Loading takes seconds, and once a download."""
+    global _fast
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return
+    try:
+        from fastembed import TextEmbedding
+        m = TextEmbedding("BAAI/bge-small-zh-v1.5", cache_dir=str(config.MODELS / "embed"), providers=["CoreMLExecutionProvider"], lazy_load=True)
+        m.model.warmup()
+        _fast = m
+    except Exception as e:
+        print("向量计算留在 CPU 上：", type(e).__name__, e)
+
+
+def _for(n: int):
+    """Who computes `n` texts. The first big import gets the GPU ready in the background and goes on without waiting for it."""
+    global _asked
+    if n < MANY:
+        return _get()
+    with _lock:
+        first, _asked = not _asked, True
+    if first and _fast is None:
+        threading.Thread(target=bulk, daemon=True).start()
+    return _fast or _get()
+
+
+def _embed(texts: list[str]) -> np.ndarray:
+    global _fast
+    m = _for(len(texts))
+    try:
+        return _norm(list(m.embed(texts, batch_size=32)))
+    except Exception as e:
+        if m is not _fast:
+            raise
+        print("GPU 算向量失败，改用 CPU：", type(e).__name__, e)
+        _fast = None
+        return _norm(list(_get().embed(texts, batch_size=32)))
+
+
 def passages(texts: list[str]) -> np.ndarray:
     if not texts:
         return np.zeros((0, DIM), np.float32)
     # Sort by length so that batches pad little.
     order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-    vecs = _norm(list(_get().embed([texts[i] for i in order], batch_size=32)))
+    vecs = _embed([texts[i] for i in order])
     out = np.empty_like(vecs)
     out[order] = vecs
     return out
