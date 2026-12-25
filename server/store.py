@@ -175,6 +175,7 @@ class Vault:
                 self.index.remove(r[0])
             shared = row[0] and db.execute("SELECT 1 FROM docs WHERE file=?", (row[0],)).fetchone()
         self.save_index()
+        (self.dir / "atlas.json").unlink(missing_ok=True)      # its topic names may quote what was just deleted
         gone = [("thumbs", t) for t in {r[1] for r in rows if r[1]}] + ([("files", row[0])] if row[0] and not shared else [])
         for sub, name in gone:
             if p := self.asset(sub, name):

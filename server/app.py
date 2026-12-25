@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 from . import atlas, brain, config, demo, embed, handoff, ingest, media, mock, pack, store, tts
 
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
@@ -49,6 +50,18 @@ CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'se
        "img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'")
 
 
+class Squeeze(GZipMiddleware):
+    """Compress for a browser that comes in over the tunnel. On this machine it would only cost time, and a range must
+    keep its bytes. Event streams stay as they are (excluded by default)."""
+    async def __call__(self, scope, receive, send):
+        h = dict(scope.get("headers") or [])
+        host = re.sub(r":\d+$", "", h.get(b"host", b"").decode("latin-1").lower())
+        await (self.app if host in LOCAL or b"range" in h else super().__call__)(scope, receive, send)
+
+
+app.add_middleware(Squeeze, compresslevel=6, exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream"))
+
+
 @app.middleware("http")
 async def guard(req: Request, call):
     host = re.sub(r":\d+$", "", req.headers.get("host", "").lower())
@@ -76,7 +89,9 @@ async def guard(req: Request, call):
     r.headers["Referrer-Policy"] = "no-referrer"
     if not req.url.path.startswith("/api/"):
         r.headers["Content-Security-Policy"] = CSP
-        r.headers["Cache-Control"] = "no-cache"
+        # names under assets/ carry a hash of the content; private: the copy in the tunnel's cache would skip the password
+        named = req.url.path.startswith("/assets/") and r.status_code in (200, 206, 304)
+        r.headers["Cache-Control"] = "private, max-age=31536000, immutable" if named else "no-cache"
     return r
 
 
@@ -306,7 +321,7 @@ def people(pid: str): return V(pid).people()
 
 
 @app.get("/api/p/{pid}/atlas")
-def get_atlas(pid: str): return atlas.build(V(pid))
+def get_atlas(pid: str): return Response(atlas.raw(V(pid)), media_type="application/json")
 
 
 @app.get("/api/p/{pid}/search")

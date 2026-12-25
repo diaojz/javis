@@ -1,5 +1,6 @@
 """Lay the memory vectors out as a 4-D star map: PCA of clusters plus the local shape of each cluster."""
-import re, threading
+import hashlib, json, os, re, threading
+from pathlib import Path
 import numpy as np
 import jieba
 import jieba.posseg as pos_tag
@@ -8,6 +9,7 @@ from .store import STOP, tokens
 
 MAX = 12000
 _lock = threading.Lock()
+RECIPE = hashlib.sha1(Path(__file__).read_bytes() + repr(sorted(STOP)).encode()).hexdigest()[:12]   # a new way to draw the map retires the saved ones
 
 
 def words(text: str) -> list[str]:
@@ -17,15 +19,40 @@ def words(text: str) -> list[str]:
 
 
 def build(v) -> dict:
+    return _load(v)[1]
+
+
+def raw(v) -> bytes:
+    """The same map as JSON, encoded once."""
+    return _load(v)[2]
+
+
+def _load(v):
+    """(key, map, JSON), from memory, else from the file beside the memories, else computed. Chunk ids are never reused, so
+    the count and the highest id tell whether anything was added or removed."""
     n = len(v.index)
     ver = v.db.execute("SELECT coalesce(max(id),0) FROM chunks").fetchone()[0]
     with _lock:
-        cached = getattr(v, "_atlas", None)
-        if cached and cached[0] == (n, ver):
-            return cached[1]
+        key, f = [RECIPE, n, ver], v.dir / "atlas.json"
+        if (cached := getattr(v, "_atlas", None)) and cached[0] == key:
+            return cached
+        try:
+            head, body = f.read_bytes().split(b"\n", 1)
+            if json.loads(head) == key:
+                v._atlas = (key, json.loads(body), body)
+                return v._atlas
+        except (OSError, ValueError):
+            pass
         out = _build(v, n)
-        v._atlas = ((n, ver), out)
-        return out
+        body = json.dumps(out, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+        v._atlas = (key, out, body)
+        try:
+            tmp = f.with_suffix(".tmp")
+            tmp.write_bytes(json.dumps(key).encode() + b"\n" + body)
+            os.replace(tmp, f)
+        except OSError as e:                        # a full disk costs the next start a second, not this one its map
+            print("记忆地图没存下来：", e)
+        return v._atlas
 
 
 def _build(v, n):
