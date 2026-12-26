@@ -11,7 +11,9 @@ const SWIFT = 1000 / 60, CHEAP = 12
 
 /** Camera and hand model only. Frames stay in this page; landmarks go to the Recognizer, results to the page. */
 export class Hands {
-  private look: ((t: number) => Promise<Found | null>) | null = null
+  private look: ((t: number, b?: ImageBitmap) => Promise<Found | null>) | null = null
+  /** A copy of the picture on the video now; only where the model has its own thread. */
+  private grab: (() => Promise<ImageBitmap>) | null = null
   private cam: MediaStream | null = null
   private recognizer = new Recognizer()
   private speaking = ''
@@ -41,17 +43,39 @@ export class Hands {
     } catch (e) { this.stop(); throw new Error('手势模型启动失败：' + (e as Error).message) }
     this.recognizer.reset(); this.seen = performance.now()
     this.onstate('把手放到镜头前')
-    let last = 0, frame = -1, asking = false
+    let last = 0, sent = 0, frame = -1, asking = false
+    /** The newest picture that came while the model was busy, and when it came. */
+    let kept: { t: number; b: ImageBitmap } | null = null
     const v = this.video as HTMLVideoElement & { requestVideoFrameCallback?: (f: () => void) => number }
     const again = () => { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(loop); else requestAnimationFrame(loop) }
+    const pause = (now: number) => now - this.seen > 2000 ? QUIET : this.looks > 30 && this.cost < CHEAP ? SWIFT : BUSY
+    /** Ask about the picture that came at `t`: the one on the video now, or the one that was kept. */
+    const ask = (t: number, b?: ImageBitmap) => {
+      const from = performance.now()
+      last = from; sent = t; asking = true
+      this.look!(t, b).then(r => { this.cost += (performance.now() - from - this.cost) * (this.looks++ ? 0.1 : 1); if (r && this.cam === mine) this.take(r) }).catch(e => console.warn(e)).finally(() => {
+        asking = false
+        const k = kept, now = performance.now()
+        kept = null
+        // A look that took longer than a frame: the next picture is here already, and waiting for one more would halve the looks.
+        if (k) { if (this.cam === mine && !document.hidden && now - last >= pause(now) - 6) ask(k.t, k.b); else k.b.close() }
+      })
+    }
     const loop = () => {
       if (this.cam !== mine) return
       again()
-      const now = performance.now(), wait = now - this.seen > 2000 ? QUIET : this.looks > 30 && this.cost < CHEAP ? SWIFT : BUSY
-      // Never queue frames: a late answer about an old picture is worse than none.
-      if (asking || document.hidden || now - last < wait - 6 || v.readyState < 2 || v.currentTime === frame) return
-      last = now; frame = v.currentTime; asking = true
-      this.look!(now).then(r => { this.cost += (performance.now() - now - this.cost) * (this.looks++ ? 0.1 : 1); if (r && this.cam === mine) this.take(r) }).catch(e => console.warn(e)).finally(() => { asking = false })
+      const now = performance.now()
+      if (document.hidden || v.readyState < 2 || v.currentTime === frame) return
+      if (asking) {
+        // Never queue frames: a late answer about an old picture is worse than none. Only the newest one waits.
+        if (!this.grab) return
+        frame = v.currentTime
+        this.grab().then(b => { if (this.cam !== mine || !asking || now <= sent || (kept && kept.t > now)) b.close(); else { kept?.b.close(); kept = { t: now, b } } }, () => {})
+        return
+      }
+      if (now - last < pause(now) - 6) return
+      frame = v.currentTime
+      ask(now)
     }
     again()
   }
@@ -77,7 +101,8 @@ export class Hands {
     })
     try { await call({ base: new URL(import.meta.env.BASE_URL + 'mp', location.href).href }, [], 20000) } catch (e) { w.terminate(); throw e }
     this.where = 'worker'
-    return async (t: number) => { const b = await createImageBitmap(this.video); return call({ frame: b, t }, [b], 4000) }
+    this.grab = () => createImageBitmap(this.video)
+    return async (t: number, held?: ImageBitmap) => { const b = held ?? await createImageBitmap(this.video); return call({ frame: b, t }, [b], 4000) }
   }
   /** For browsers that cannot do that. */
   private async inPage() {

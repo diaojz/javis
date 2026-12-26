@@ -1,13 +1,10 @@
 import * as THREE from 'three'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import type { Atlas } from './api'
 import type { Target } from './machine'
 import type { Want } from './bonds'
 import { DRY } from './spirit'
 import { LEVELS, Pace } from './pace'
+import { Post } from './post'
 import type { Quality } from './pace'
 import { clamp, smooth, Spring } from './spring'
 import { ORIGIN, Tree } from './tree'
@@ -46,8 +43,7 @@ export class Stage {
   private gl: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private cam = new THREE.PerspectiveCamera(36, 1, 0.1, 40000)
-  private composer: EffectComposer
-  private bloom: UnrealBloomPass
+  private post: Post
   private glow = new Spring(0, 2)
   private shadows: Shadows
   private yaw = 0; private pitch = PITCH; private vYaw = 0; private vPitch = 0
@@ -103,11 +99,8 @@ export class Stage {
       fragmentShader: 'uniform float uA; uniform vec3 uC; varying vec2 vUv; void main(){ float d=length(vUv), w=fwidth(d); float r=smoothstep(w*1.6,0.0,abs(d-0.82)-w*0.5); gl_FragColor=vec4(mix(uC,vec3(1.0),0.5)*r*uA,1.0); }' }))
     this.ring.frustumCulled = false; this.ring.renderOrder = 8
     this.scene.add(this.ring)
-    const target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: LEVELS[this.pace.level].samples })
-    this.composer = new EffectComposer(this.gl, target)
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), 0, 0.55, 0.85)
+    this.post = new Post(LEVELS[this.pace.level].samples)
     this.glow.jump(LEVELS[this.pace.level].bloom)
-    this.composer.addPass(new RenderPass(this.scene, this.cam)); this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass())
     addEventListener('resize', () => this.resize())
     document.addEventListener('visibilitychange', () => this.run())
     canvas.addEventListener('webglcontextrestored', () => { this.pace.restart(); this.resize() })
@@ -205,8 +198,14 @@ export class Stage {
   }
   cluster(c: number) { return this.tree.data.points.filter(p => p[5] === c).map(p => p[0]) }
   between(a: number, b: number) { return this.tree.data.points.filter(p => p[6] != null && p[6] >= a && p[6] < b).map(p => p[0]) }
-  setEnergy(v: number) { this.energy = v; this.tree.setLevel(v); this.being?.setLevel(v); if (v > 0.02) this.pace.poke(1500) }
-  setVoice(v: Voice) { this.voice = v; this.tree.setVoice(v); this.being?.setVoice(v); this.pace.poke(v === 'idle' ? 1500 : 60000) }
+  /** How loud: the light swells with it. That is brightness and not motion, the quiet frame rate shows it as well. */
+  setEnergy(v: number) { this.energy = v; this.tree.setLevel(v); this.being?.setLevel(v) }
+  /** Thinking tumbles and gets every frame for as long as it lasts, see frame(). Listening and speaking only get them for the change. */
+  setVoice(v: Voice) { this.voice = v; this.tree.setVoice(v); this.being?.setVoice(v); this.pace.poke(1500) }
+  /** His voice is being made on the graphics card of this machine (1), and is short of time (2). 0: the card is the picture's alone. */
+  lend(n: 0 | 1 | 2) { this.pace.guest = n }
+  /** A hand is in view of the camera, and one look at it takes so many milliseconds. Nothing has to move for that; the model that follows it only needs its share of the card. */
+  watch(cost: number) { this.pace.watch(cost) }
   /** A ring of light spreads from here through the whole tree. */
   wave(at: THREE.Vector3, power = 1) {
     if (this.calm) return
@@ -272,8 +271,6 @@ export class Stage {
   }
   /** Straight to the tree, quickly but not abruptly. */
   skip() { this.hurry = 5; if (!this.locked && !this.told) { this.face(); this.way.skip() } this.pace.poke() }
-  /** A hand is in view: stay at the full frame rate. */
-  wake() { this.pace.poke(1200) }
   /** Parallax: the view leans a little with the pointer. x, y in -1..1. */
   peek(x: number, y: number) { this.pace.poke(1800); if (!this.calm) { this.lean.x.to = x; this.lean.y.to = y } }
   setInset(left: number, right: number, bottom: number, top = 0) { this.inset = { left, right, bottom, top }; this.resize() }
@@ -291,7 +288,13 @@ export class Stage {
   }
   private vp = new THREE.Matrix4()
   /** Where the pointer or the fingertip is. The tree reaches for it. null: nobody is there. */
-  aim(x: number | null, y = 0) { this.aimAt = x === null ? null : { x, y }; if (x === null) this.close = [] }
+  aim(x: number | null, y = 0) {
+    if (x === null) { this.aimAt = null; this.close = []; return }
+    // Full frame rate while it really moves. A hand that rests in the air trembles, and nobody needs to see that sixty times a second.
+    if (!this.aimAt || Math.hypot(x - this.aimFrom.x, y - this.aimFrom.y) > 8) { this.aimFrom = { x, y }; this.pace.poke(1200) }
+    this.aimAt = { x, y }
+  }
+  private aimFrom = { x: 0, y: 0 }
   /** What is under this point. `reach` in pixels: larger for fingers and hands. What was chosen last holds on a little
    *  longer (`keep`), so a trembling hand does not flicker between neighbours. */
   pick(x: number, y: number, reach = 15, keep: Target = null): Target {
@@ -355,9 +358,7 @@ export class Stage {
   private resize() {
     const w = innerWidth, h = innerHeight, { left, right, bottom, top } = this.inset, dpr = Math.min(devicePixelRatio, LEVELS[this.pace.level].dpr), lv = LEVELS[this.pace.level]
     this.gl.setPixelRatio(dpr); this.gl.setSize(w, h, false)
-    for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) if (t.samples !== lv.samples) { t.samples = lv.samples; t.dispose() }
-    this.composer.setPixelRatio(dpr); this.composer.setSize(w, h)
-    this.bloom.setSize(w * dpr * 0.6, h * dpr * 0.6)          // a soft glow does not need every pixel
+    this.post.setSize(w * dpr, h * dpr, lv.samples, 0.6)      // a soft glow does not need every pixel
     this.shadows.set(lv.shadow, lv.shadow > 1024 ? 1 : 2); this.tree.setDensity(lv.density); this.pace.poke()
     this.cam.aspect = w / h
     // Step back until the scene fits the space that the panels leave free.
@@ -376,6 +377,7 @@ export class Stage {
     if (!raw) return
     const dt = clamp(raw, 0.001, 0.06)
     this.time += dt
+    if (this.voice === 'think') this.pace.poke(400)
     for (const t of this.tween) { t.t += dt; t.u.value = t.from + (t.to - t.from) * t.ease(Math.min(1, t.t / t.d)) }
     this.tween = this.tween.filter(t => t.t < t.d)
 
@@ -429,7 +431,8 @@ export class Stage {
     if (i !== undefined) this.tree.at(i, this.ring.position)
     spot.value += ((i !== undefined ? 1 : 0) - spot.value) * Math.min(1, dt * 16)
     this.ring.visible = spot.value > 0.01
-    this.bloom.strength = this.glow.step(dt) * (this.tree.form === 'tree' ? 1.35 : 1); this.bloom.threshold = this.tree.form === 'tree' ? 0.62 : 0.85; this.bloom.enabled = this.bloom.strength > 0.01
+    const bloom = this.post.bloom
+    bloom.strength = this.glow.step(dt) * (this.tree.form === 'tree' ? 1.35 : 1); bloom.threshold = this.tree.form === 'tree' ? 0.62 : 0.85; bloom.enabled = bloom.strength > 0.01
     this.rise += ((this.begun ? 1 : 0) - this.rise) * Math.min(1, dt * 1.5)
     this.planet.u.uRise.value = this.rise
     this.pace.begin()
@@ -439,7 +442,8 @@ export class Stage {
     this.tree.paint(this.gl); this.planet.draw(this.gl, this.cam)
     // On the way to its face the figure sinks and grows; its reflection would stand beside the head, so it goes out first.
     this.planet.reflect(this.gl, this.scene, this.cam, suit ? d > 8 && d < 160 ? 1 - smooth(flight.near(p) / 0.12) : 0 : d < 160 ? 1 : 0, suit ? 0 : 0.10 * here)
-    this.composer.render(dt); this.pace.end()
+    this.post.render(this.gl, this.scene, this.cam)
+    this.pace.end()
     this.place(now)
   }
 

@@ -8,6 +8,10 @@ let ctx: AudioContext | null = null
 export let listening = false
 export const audio = () => (ctx ??= new AudioContext())
 const wait = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms))
+/** Seconds of his voice in hand below which it is short of time, and above which it is not any more. */
+const SHORT = 1.2, AMPLE = 3
+/** Seconds to gather before he goes on, once the sound has run out in the middle of a sentence. */
+const BREATH = 0.6
 
 /** A context that really runs. When the sound device changes (a headset, a call that ends) the browser can leave the old one
  *  asleep for good, and resume() then never answers: it is thrown away and a new one takes its place. */
@@ -34,11 +38,15 @@ class Clip {
   parts: AudioBuffer[] = []
   done = false
   error: Error | null = null
+  /** Parts that were handed to the sound device. */
+  sent = 0
   private wake: () => void = () => {}
 
-  constructor(text: string, signal: AbortSignal) {
-    this.load(text, signal).catch(e => { this.error = e as Error }).finally(() => { this.done = true; this.wake() })
+  constructor(text: string, signal: AbortSignal, private onmore: () => void) {
+    this.load(text, signal).catch(e => { this.error = e as Error }).finally(() => { this.done = true; this.wake(); this.onmore() })
   }
+  /** Seconds that have arrived and wait for their turn. */
+  get waiting() { let s = 0; for (let i = this.sent; i < this.parts.length; i++) s += this.parts[i].duration; return s }
   private async load(text: string, signal: AbortSignal) {
     const r = await raw('POST', '/tts', { text }, signal), rate = /^audio\/pcm;\s*rate=(\d+)/.exec(r.headers.get('content-type') ?? '')
     if (!rate) { const b = await r.arrayBuffer(); if (b.byteLength) this.add(await audio().decodeAudioData(b)); return }
@@ -52,7 +60,7 @@ class Clip {
       buf.copyToChannel(x, 0); this.add(buf)
     }
   }
-  private add(b: AudioBuffer) { this.parts.push(b); this.wake() }
+  private add(b: AudioBuffer) { this.parts.push(b); this.wake(); this.onmore() }
   /** Until there is more, or `ms` have passed. */
   more(ms: number) { return new Promise<void>(ok => { const t = setTimeout(ok, ms); this.wake = () => { clearTimeout(t); ok() } }) }
 }
@@ -62,6 +70,9 @@ export class Speaker {
   onlevel: (v: number) => void = () => {}
   onerror: (e: Error) => void = () => {}
   onspeak: (on: boolean) => void = () => {}
+  /** What his voice asks of whoever makes it. 0: nothing is being made. 1: it is being made, and there is enough in hand.
+   *  2: it is being made and what is in hand runs out, so it has to be made faster than it is spoken. */
+  onneed: (n: 0 | 1 | 2) => void = () => {}
   /** Read an answer in few long pieces once it is complete: for voices that count requests. */
   whole = false
   private buf = ''
@@ -71,6 +82,10 @@ export class Speaker {
   private nodes = new Set<AudioBufferSourceNode>()
   private playing = false
   private abort = new AbortController()
+  private clips: Clip[] = []
+  private need: 0 | 1 | 2 = 0
+  /** When the sound that was handed to the device ends, on the clock of performance.now(). */
+  private until = 0
 
   /** Audible right now. */
   get on() { return this.playing }
@@ -93,15 +108,15 @@ export class Speaker {
   flush() { const t = this.buf; this.buf = ''; this.begun = false; for (const p of this.whole ? pieces(t) : [t]) this.say(p) }
   stop() {
     this.gen++; this.buf = ''; this.begun = false; this.left = 0; this.abort.abort(); this.abort = new AbortController()
-    this.hush()
+    this.clips = []; this.hush(); this.weigh()
     this.tail = Promise.resolve(); this.onlevel(0); this.onspeak(false)
   }
   private say(s: string) {
     const text = s.replace(/\[[\d\s,，、]+\]/g, '').replace(/[*#`_]/g, '').trim().slice(0, 600), gen = this.gen
     if (!/[\p{L}\p{N}]/u.test(text)) return
     // Fetch right away, play in order.
-    const clip = new Clip(text, this.abort.signal)
-    this.left++
+    const clip = new Clip(text, this.abort.signal, () => this.weigh())
+    this.clips.push(clip); this.left++; this.weigh()
     this.tail = this.tail.then(async () => {
       if (gen !== this.gen) return
       try {
@@ -111,11 +126,22 @@ export class Speaker {
       } catch (e) {
         if (gen === this.gen) { this.stop(); this.onerror(e as Error) }
       }
+      if (gen === this.gen) { this.clips = this.clips.filter(x => x !== clip); this.weigh() }
     })
   }
   private hush() {
     for (const n of this.nodes) { n.onended = null; try { n.stop() } catch { /* never started */ } n.disconnect() }
-    this.nodes.clear(); this.playing = false; this.out = 0
+    this.nodes.clear(); this.playing = false; this.out = 0; this.until = 0
+  }
+  /** Is the voice made faster than it is spoken? Only what is still being made can run out. */
+  private weigh() {
+    let n: 0 | 1 | 2 = 0
+    if (this.clips.some(x => !x.done)) {
+      let ahead = Math.max(0, this.until - performance.now()) / 1000
+      for (const x of this.clips) ahead += x.waiting
+      n = ahead < (this.need === 2 ? AMPLE : SHORT) ? 2 : 1
+    }
+    if (n !== this.need) this.onneed(this.need = n)
   }
   /** False when the sound device stood still. */
   private async play(clip: Clip, text: string, gen: number): Promise<boolean> {
@@ -128,14 +154,18 @@ export class Speaker {
     const an = c.createAnalyser(), data = new Float32Array(an.fftSize)
     an.connect(c.destination)
     this.playing = true; this.said = (this.said + text).slice(-400); this.onspeak(true)
-    let at = 0, next = 0, clock = c.currentTime, moved = performance.now(), fine = true
+    let at = 0, clock = c.currentTime, moved = performance.now(), fine = true
+    clip.sent = 0
     while (gen === this.gen) {
-      for (; next < clip.parts.length; next++) {
-        const src = c.createBufferSource(), buf = src.buffer = clip.parts[next]
+      // The sound ran out in the middle of the sentence: it is made slower than it is spoken. One breath, and not a hole after every piece.
+      const dry = at > 0 && c.currentTime > at - 0.03 && !clip.done && clip.waiting < BREATH
+      for (; !dry && clip.sent < clip.parts.length; clip.sent++) {
+        const src = c.createBufferSource(), buf = src.buffer = clip.parts[clip.sent]
         at = Math.max(at, c.currentTime + 0.03)
         src.connect(an); src.onended = () => this.nodes.delete(src)
         this.nodes.add(src); src.start(at); at += buf.duration
       }
+      this.until = performance.now() + (at - c.currentTime) * 1000; this.weigh()
       if (clip.done && c.currentTime >= at) break
       await clip.more(clip.done ? Math.min(50, Math.max(4, (at - c.currentTime) * 1000)) : 50)
       if (gen !== this.gen) break

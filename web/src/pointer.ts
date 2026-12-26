@@ -41,7 +41,7 @@ export class HandPointer {
   private raf = 0; private last = 0
   private quiet = 0
 
-  constructor(private sky: Stage, private machine: Machine, private hand: { cancel(): void; firm(k: number): void }) {
+  constructor(private sky: Stage, private machine: Machine, private hand: { cancel(): void; firm(k: number): void; cost: number }) {
     document.body.append(this.el)
     // A dialog lies above everything else, so the cursor has to climb on top of it again.
     addEventListener('jarvis:modal', () => { if (!this.el.hidden) this.raise() })
@@ -54,7 +54,7 @@ export class HandPointer {
 
   take(r: Reading) {
     if (performance.now() < this.quiet) { this.hand.cancel(); this.drop(); if (!this.el.hidden) this.leave(); return }
-    if (r.hands) this.sky.wake()
+    if (r.hands) this.sky.watch(this.hand.cost)
     for (const e of r.events) switch (e.t) {
       case 'point': this.aim(e.x * innerWidth, e.y * innerHeight); break
       case 'away': this.leave(); break

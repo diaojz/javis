@@ -43,6 +43,8 @@ const energy = (v: number) => { sky.setEnergy(v); if (!rec && !answering) sky.se
 const stageVoice = (v: Parameters<Stage['setVoice']>[0]) => sky.setVoice(v)
 let drawnPid = '', mode: Mode = DEMO ? 'jarvis' : 'twin', aloud = !DEMO && localStorage.getItem('aloud') !== '0', panelArg: string | undefined, drawnPanel = '', panelTurn = 0
 let answering: AbortController | null = null, rec: Recording | null = null, pollTimer = 0, stale = false
+/** His voice is made on this machine, on the graphics card that also draws the picture. */
+let ownVoice = false
 
 const ctx: Ctx = {
   sys: null as unknown as System, pid: '', persona: null as unknown as Ctx['persona'], stats: NONE, jobs: [], sky,
@@ -230,6 +232,7 @@ input.addEventListener('input', grow)
 input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!answering) void ask(input.value) } })
 speaker.onlevel = energy
 speaker.onspeak = on => { sfx.duck(on); if (on) unheard = ''; callState() }
+speaker.onneed = n => sky.lend(ownVoice ? n : 0)
 speaker.onerror = e => { if (e.name !== 'AbortError') toast('朗读失败：' + e.message, true) }
 
 function insets() {
@@ -253,7 +256,7 @@ async function boot() {
   who.textContent = p.name
   llm.textContent = DEMO ? '数据只在本页，不会上传' : s.llm.fallback ? '云端 API 还没填密钥，暂用本机模型' : s.llm.ok ? `${s.llm.model} · ${s.llm.local ? '本机运行' : '云端'}` : `模型 ${s.llm.model || '未设置'} 不可用，去设置`
   call.early = !!s.speech.quick
-  speaker.whole = s.speech.gemini
+  speaker.whole = s.speech.gemini; ownVoice = !(s.speech.relay || s.speech.gemini)
   llm.classList.toggle('bad', !s.llm.ok || s.llm.fallback)
   hud.set({ 模型: s.llm.model, 语音: s.speech.relay || s.speech.gemini ? `云端 ${s.settings.speech_voice}` : '本机' })
   modes.children[0].textContent = 'JARVIS'; modes.children[1].textContent = '分身'; modes.children[1].setAttribute('title', `${p.name}的分身`)
