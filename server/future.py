@@ -29,6 +29,11 @@ READING = {"type": "object", "properties": {
     "required": ["danger", "asked", "words", "tensions", "candidates", "unsaid", "basis", "against", "missing"]}
 
 
+def _to(v, private) -> dict:
+    """Which model hears it: the one of this machine, or the one chosen for 2030."""
+    return {"v": v, **({"private": True} if private else {"future": True})}
+
+
 def _flat(s: str) -> str:
     return re.sub(r"[\W_]+", "", s).lower()
 
@@ -62,7 +67,7 @@ def gather(v, text: str, history=(), limit=24, keep=False) -> tuple[list, bool]:
         private = True
     else:
         near, private = brain.tier(near)
-    kw = {"private": True} if private else {}
+    kw = _to(v, private)
     try:
         plan = brain.as_json(brain.complete([
             {"role": "system", "content": "有人说出一个困惑。为了看懂它，要去翻这个人自己的日记和聊天。写 4 条检索词，每条 4 到 15 字，像日记里会出现的话，从不同侧面找："
@@ -122,7 +127,7 @@ def read(v, text, hits, history=(), private=False, denied=(), safe=False) -> dic
     r = brain.as_json(brain.complete([
         {"role": "system", "content": sys},
         {"role": "user", "content": f"今天是 {datetime.now():%Y-%m-%d}。\n\n<记忆>\n{_sheet(hits) or '（没有相关记忆）'}\n</记忆>\n\n<对话>\n{_talk(history)}\n</对话>\n\n他现在说：{text}"}],
-        temperature=0.4, limit=1800, fmt=READING, **({"private": True} if private else {})))
+        temperature=0.4, limit=1800, fmt=READING, **_to(v, private)))
     return check(r, hits, v.names())
 
 
@@ -186,7 +191,7 @@ CARE = {"type": "object", "properties": {"over": {"type": "boolean"}, "reply": {
 LINE = "随时可以打 12356（全国统一心理援助热线）；有马上的危险，打 120 或 110。"
 
 
-def care(text: str, history=(), private=False) -> str:
+def care(text: str, history=(), private=False, v=None) -> str:
     """After the acting was stopped: a plain answer to what was said, by nobody but an AI. Empty once the person is clearly safe and wants to go on.
     Whatever goes wrong here, the way to help is still said."""
     try:
@@ -195,7 +200,7 @@ def care(text: str, history=(), private=False) -> str:
              "- over：只有对方明确说自己现在安全、没有伤害自己的念头，并且想回到原来的话题，才是 true。含糊、沉默、岔开、开玩笑都算 false。\n"
              "- reply：50 到 150 字，口语，平静。先接住 TA 说的具体内容，不评判，不说教，不讲大道理，不保证一切会好。还不清楚就直接问：现在安全吗，有没有想好怎么做，身边有没有人。"
              "鼓励 TA 现在就联系一个信得过的人，或者打 12356；有马上的危险就打 120 或 110。不编造别的电话和机构，不提供任何伤害自己的办法。"},
-            *_past(history), {"role": "user", "content": text}], temperature=0.3, limit=500, fmt=CARE, **({"private": True} if private else {})))
+            *_past(history), {"role": "user", "content": text}], temperature=0.3, limit=500, fmt=CARE, **_to(v, private)))
         if r.get("over") is True:
             return ""
         out = str(r.get("reply") or "").strip()
@@ -213,7 +218,7 @@ def talk(v, text: str, history=(), keep=False, denied=()):
             yield "token", HELP
             yield "done", {}
             return
-        if out := care(text, history, keep) or (HELP if DANGER.search(NOT.sub("", text)) else ""):
+        if out := care(text, history, keep, v) or (HELP if DANGER.search(NOT.sub("", text)) else ""):
             yield "danger", {}
             yield "token", out
             yield "done", {}
@@ -228,7 +233,7 @@ def talk(v, text: str, history=(), keep=False, denied=()):
             yield "done", {}
             return
         yield "reading", r
-        kw = {"private": True} if private else {}
+        kw = _to(v, private)
         msgs = voice(v, text, hits, r, history, private)
         spoken = "\n".join([*(m["content"] for m in history if m["role"] == "user"), text])
         out = brain.complete(msgs, temperature=0.7, limit=900, **kw)

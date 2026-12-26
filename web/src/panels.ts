@@ -361,7 +361,8 @@ const settings: Panel = async (c, box, alive) => {
   const url = h('input', { value: s.base_url, type: 'url' }), key = h('input', { type: 'password', autocomplete: 'off', placeholder: s.api_key ? '已保存，留空则不变' : '填入 API Key' })
   const models = h('datalist', { id: 'models' }), model = h('input', { list: 'models' })
   const vModel = h('input', { list: 'models', value: s.voice_model ?? '', placeholder: '留空则和上面相同' }), vField = field('通话时用的模型', vModel, '开口越快越好：gpt-6.1-terra 又快又稳，gpt-6-luna 差不多快但容易答错，gpt-6.2-sol 想得最深也最慢')
-  const warn = h('p', { class: 'hint' }, '对话和画像用到的记忆片段会发送给这个服务。照片始终只在本机处理。')
+  const fModel = h('input', { list: 'models', value: s.future_model ?? '', placeholder: '留空则和第一项相同' }), fField = field('2030 用的模型', fModel, '看得深比答得快重要：建议 gpt-6.2-sol')
+  const warn = h('p', { class: 'hint' }, '对话和画像用到的记忆片段会发送给这个服务。发出前，聊天里出现过的人名、手机号、证件号、银行卡号和邮箱会换成代号，回来再换回；地点、公司和事情本身不会隐藏。照片始终只在本机处理。')
   const keyField = field('API key', key)
   const fill = () => {
     const own = provider.value === 'ollama'
@@ -371,7 +372,7 @@ const settings: Panel = async (c, box, alive) => {
   const sync = () => {
     let host = ''
     try { host = new URL(url.value).hostname } catch { /* still typing */ }
-    warn.hidden = ['127.0.0.1', 'localhost', '[::1]'].includes(host); keyField.hidden = vField.hidden = provider.value === 'ollama'
+    warn.hidden = ['127.0.0.1', 'localhost', '[::1]'].includes(host); keyField.hidden = vField.hidden = fField.hidden = provider.value === 'ollama'
   }
   provider.addEventListener('change', fill); url.addEventListener('input', sync); fill()
 
@@ -403,10 +404,10 @@ const settings: Panel = async (c, box, alive) => {
       await c.reboot(); toast('已保存')
     }) }, '保存')),
     h('h3', {}, '画面'), field('画质', quality, '选「均衡」更安静、更省电，马上生效，只影响这个浏览器'),
-    h('h3', {}, '对话模型'), models, field('服务', provider), field('地址', url), warn, field('模型', model), vField, keyField,
+    h('h3', {}, '对话模型'), models, field('服务', provider), field('地址', url), warn, field('模型', model), vField, fField, keyField,
     h('div', { class: 'row end' }, h('button', { type: 'button', onclick: act(async () => {
       const u = url.value.trim().replace(/\/+$/, ''), m = model.value.trim()
-      await save(provider.value === 'ollama' ? { provider: 'ollama', local_url: u, local_model: m } : { provider: 'openai', base_url: u, model: m, voice_model: vModel.value.trim(), ...(key.value ? { api_key: key.value.trim() } : {}) })
+      await save(provider.value === 'ollama' ? { provider: 'ollama', local_url: u, local_model: m } : { provider: 'openai', base_url: u, model: m, voice_model: vModel.value.trim(), future_model: fModel.value.trim(), ...(key.value ? { api_key: key.value.trim() } : {}) })
       await c.reboot(); c.show('settings')
       const r = await post<{ model: string; voice_model: string; local: boolean; text: string }>('/check/llm')
       toast(`${r.model}${r.voice_model !== r.model ? ` 和 ${r.voice_model}` : ''}（${r.local ? '本机' : '云端'}）：${r.text}`)

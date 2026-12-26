@@ -21,6 +21,7 @@ DEFAULTS = {
     "base_url": "https://api.openai.com/v1",
     "model": "gpt-4o-mini",
     "voice_model": "",                          # answers when spoken to; "" is the model above
+    "future_model": "",                         # speaks as the self of 2030; "" is the model above
     "api_key": "",
     "local_url": "http://127.0.0.1:11434",      # Ollama: optional, and the stand-in until an API key is saved
     "local_model": "qwen2.5:7b",
@@ -73,10 +74,12 @@ def net():
         return _net
 
 
-def llm(s: dict | None = None, voice=False) -> dict:
+def llm(s: dict | None = None, voice=False, future=False) -> dict:
     """The model that will really answer. A remote service without a key falls back to the local one."""
     s = s or load()
-    if voice and s["voice_model"]:
+    if future and s["future_model"]:
+        s = s | {"model": s["future_model"]}
+    elif voice and s["voice_model"]:
         s = s | {"model": s["voice_model"]}
     if s["provider"] == "openai" and (s["api_key"] or is_local(s["base_url"])):
         return {"provider": "openai", "url": s["base_url"], "model": s["model"], "key": s["api_key"], "fallback": False}

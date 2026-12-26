@@ -150,6 +150,7 @@ class Settings(BaseModel):
     base_url: str | None = Field(None, pattern="^https?://")
     model: str | None = None
     voice_model: str | None = Field(None, max_length=100)
+    future_model: str | None = Field(None, max_length=100)
     api_key: str | None = None
     local_url: str | None = Field(None, pattern="^https?://")
     local_model: str | None = None
