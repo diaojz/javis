@@ -125,9 +125,23 @@ export class Stage {
     this.hover = null
     this.topic = -1; this.close = []; this.screenAt = -1e9; this.screen = new Float32Array(a.points.length * 3)
     if (fresh) { this.born = this.calm || !this.told ? 1 : 0.25; this.hurry = 1; if (this.told && this.want === 'tree' && a.points.length) this.oncue('grow') } else { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
-    if (!this.begun) { this.begun = true; this.resize() }
+    if (!this.begun) { this.begun = true; this.resize(); void this.warm() }
     this.pace.poke(5000)
     this.onlit(false)
+  }
+  /** Prepares the shaders and pictures of the tree while the planet is still being looked at. Otherwise all of them are made in the very frame in which the tree starts to grow, and the picture stands still. */
+  private async warm() {
+    const { gl, scene, tree } = this, to = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, samples: LEVELS[this.pace.level].samples }), cam = new THREE.PerspectiveCamera(60, 1, 0.1, 100)
+    cam.position.set(0, 0.5, DIST); cam.layers.enable(DRY); cam.updateMatrixWorld()
+    const into = (f: () => void) => { const old = gl.getRenderTarget(), seen = tree.group.visible; tree.group.visible = true; gl.setRenderTarget(to); f(); gl.setRenderTarget(old); tree.group.visible = seen }
+    try {
+      const made: Promise<unknown>[] = []
+      into(() => { made.push(gl.compileAsync(scene, cam)); if (tree.casts) made.push(gl.compileAsync(tree.casts, cam)) })
+      await Promise.all(made)
+      if (tree.group.visible) return
+      into(() => { gl.render(scene, cam); if (tree.casts) this.shadows.draw(gl, tree.casts, cam.position) })
+      this.planet.warm(gl, cam)
+    } catch (e) { console.warn('warm', e) } finally { to.dispose() }
   }
   /** The same memories around the head of 守汐 instead of in a tree, and back. What is lit stays lit. */
   async setForm(f: Form) {

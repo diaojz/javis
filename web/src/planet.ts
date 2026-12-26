@@ -284,6 +284,8 @@ void main(){ float deep=texture2D(uDeep,vUv).x; vec3 c=soft(vUv);
     u.uSoft.value = soft; u.uZ.value.set(cam.near, cam.far, dist)
     u.uTime.value = time; u.uAlt.value = Planet.above(cam.position); u.uGlimmer.value = 2 * Math.tan(cam.fov * Math.PI / 360) / u.uRes.value.y; u.uWay.value = way
   }
+  /** Has the GPU prepare what is only needed once the tree grows. */
+  warm(gl: THREE.WebGLRenderer, cam: THREE.Camera) { const old = gl.getRenderTarget(); for (const i of [0, 1]) { gl.setRenderTarget(this.far[i]); gl.render(this.lensed[i], cam) } gl.setRenderTarget(old) }
   /** Draws the planet by itself. The scene then only has to lay it behind the tree. */
   draw(gl: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera) {
     const old = gl.getRenderTarget(), c = gl.getClearColor(new THREE.Color()), a = gl.getClearAlpha()
