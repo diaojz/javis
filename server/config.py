@@ -1,5 +1,5 @@
 """Paths and user settings. Everything lives under data/ and never leaves this machine by default."""
-import json, os, threading
+import json, os, sys, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -104,3 +104,14 @@ def gemini_speech(s: dict) -> bool:
 def v1(url: str) -> str:
     url = url.rstrip("/")
     return url if url.endswith("/v1") else url + "/v1"
+
+
+def ahead(on: bool = True) -> None:
+    """Somebody waits for what this thread does (a voice, an ear), or not any more: it goes before, or with, whatever else keeps the machine busy."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+        ctypes.CDLL(None).pthread_set_qos_class_self_np(0x21 if on else 0x15, 0)   # QOS_CLASS_USER_INTERACTIVE, QOS_CLASS_DEFAULT
+    except Exception:
+        pass

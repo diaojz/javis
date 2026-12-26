@@ -36,6 +36,7 @@ def probe(p: Path) -> dict:
 
 def _transcribe(pcm, repo, prompt):
     import mlx_whisper
+    config.ahead(False)                            # a file that is being imported can wait
     return mlx_whisper.transcribe(pcm, path_or_hf_repo=repo, initial_prompt=prompt,
                                   condition_on_previous_text=False, no_speech_threshold=0.5)
 
@@ -46,6 +47,7 @@ def quick_ear() -> bool:
 
 def _listen(pcm, names) -> str:
     global _live
+    config.ahead()
     if _live is None:
         from mlx_audio.stt.utils import load_model
         _live = load_model(LIVE)

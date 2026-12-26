@@ -11,7 +11,7 @@ SCHOLAR = config.ROOT / "server/voices/scholar.wav"               # a designed v
 PEOPLE = {"scholar": "知性从容（男，起声较慢）", "uncle_fu": "低沉稳重（男）", "dylan": "清朗自然（男）", "ryan": "明快有力（男）", "serena": "温柔（女）", "vivian": "明亮（女）"}
 STYLE = "沉稳温和，像一位可靠的私人管家，语速自然，不夸张。"
 # MLX streams are bound to a thread, so the voice owns one. It also keeps sentences in order.
-_pool = ThreadPoolExecutor(1, thread_name_prefix="tts")
+_pool = ThreadPoolExecutor(1, thread_name_prefix="tts", initializer=config.ahead)
 _model, _held = None, None                         # one model at a time: each takes several GB
 
 
