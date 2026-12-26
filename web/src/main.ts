@@ -22,6 +22,7 @@ import { echoes } from './echo'
 import { audio, awake, listening, record, Speaker } from './voice'
 import type { Recording } from './voice'
 import { Call } from './call'
+import { roots, Sprouts } from './grown'
 import { Future } from './future'
 
 const app = document.getElementById('app')!
@@ -111,6 +112,9 @@ async function wear(f: Form) {
 }
 const backBtn = h('button', { type: 'button', class: 'ghost face', title: '回到星球（P）', 'aria-keyshortcuts': 'P', onclick: () => machine.send({ t: 'depart', by: 'ui' }) }, '回到星球')
 const nav = h('nav', { 'aria-label': '功能' }, Object.entries(PANELS).map(([k, [name]]) => h('button', { type: 'button', 'data-k': k, onclick: () => machine.state.panel === k ? hide() : show(k) }, name)))
+const grownHost = { pid: () => ctx.pid, open: (id: number) => void openMemory(id), go: (fog: number) => mist(fog), lost: () => refresh(),
+  grew: async (ids: number[]) => { await refresh(); if (ids.length) sky.sprout(Math.max(...ids)) } }
+const sprouts = new Sprouts(grownHost)
 const log = h('div', { class: 'log', role: 'log', 'aria-label': '对话' })
 const input = h('textarea', { rows: 1, maxlength: 8000, 'aria-label': '输入消息' })
 const send = h('button', { type: 'submit', class: 'send' }, '发送')
@@ -156,7 +160,7 @@ const form = h('form', { class: 'composer', onsubmit: (e: Event) => { e.preventD
   h('div', { class: 'row' }, callBtn, mic, voiceBtn, sfxBtn, handBtn, h('span', { class: 'grow' }), send))
 const drawerTitle = h('h2'), drawerBody = h('div', { class: 'body' })
 const drawer = h('aside', { class: 'drawer', hidden: true }, h('header', {}, drawerTitle, h('button', { type: 'button', class: 'ghost', onclick: hide }, '关闭')), drawerBody)
-const talk = h('section', { class: 'talk' }, log, form)
+const talk = h('section', { class: 'talk' }, log, sprouts.el, form)
 /** What stays at the right edge while the conversation is folded away. It also tells that the microphone is still open. */
 const talkTab = h('button', { type: 'button', class: 'talk-tab', 'aria-expanded': 'false', hidden: true, onclick: () => { fold(false); foldBtn.focus() } }, '对话')
 function fold(on: boolean) {
@@ -187,7 +191,8 @@ function guide() {
   onBtn.textContent = stop ? worn === 'suit' ? '走近它' : '让它生长' : '降落'; skipBtn.textContent = worn === 'suit' ? '直接到面前' : '直接到树下'
 }
 const future = new Future({ sky, log, pid: () => ctx.pid, open: id => void openMemory(id), ask: t => void ask(t), busy: () => !!answering,
-  go: id => { mode = 'future'; fold(false); if (machine.state.away) machine.send({ t: 'overview' }); void history(id).catch(oops) } })
+  go: mist })
+function mist(id: number | null) { mode = 'future'; fold(false); if (machine.state.away) machine.send({ t: 'overview' }); void history(id).catch(oops) }
 document.getElementById('sky')!.after(future.veil.canvas)
 const shell = [future.lights.box, h('header', { class: 'top' }, h('div', {}, who, facts, llm), findBtn, forms, faceBtn, backBtn), nav, talk, talkTab, drawer, camBox, tip, dropHint, voyage]
 sky.blocks = [tip, talk]
@@ -263,6 +268,7 @@ async function boot() {
   if (!DEMO) { modes.children[2].textContent = '2030'; modes.children[2].setAttribute('title', '2030 年的你'); await future.load().catch(oops) }
   mask.wear(p.id)
   await refresh()
+  if (!DEMO) void sprouts.enter().catch(() => {})
   await history()
   await poll()
 }
@@ -374,7 +380,7 @@ async function openMemory(id: number) {
   try {
     const m = await get<Memory>(`/p/${ctx.pid}/chunk/${id}`), src = `/api/p/${ctx.pid}/media/${m.doc}`, at = m.offset ? `#t=${m.offset}` : ''
     if (document.querySelector('dialog.holo') || pid !== ctx.pid) return            // asked for twice, or the persona changed meanwhile
-    holoCard({
+    const card = holoCard({
       code: `MEMORY ${String(m.id).padStart(6, '0')}`, title: m.title || '记忆', text: m.text,
       facts: [['类型', KIND[m.kind] ?? m.kind], ['时间', clock(m.ts)], ['人物', m.people.join('、')]],
       media: !m.media ? null
@@ -383,6 +389,9 @@ async function openMemory(id: number) {
         : m.kind === 'voice' ? h('audio', { class: 'media', src: src + at, controls: true, preload: 'metadata' }) : null,
       hint: hands.on ? '在卡片外面捏一下，关闭' : 'Esc 或点击卡片外面，关闭',
     })
+    if (DEMO) return
+    const from = await roots(grownHost, id, () => card.close())
+    if (from) card.querySelector('.scan')!.append(from)
   } catch (e) { oops(e as Error) }
 }
 sky.onlabel = t => machine.send({ t: 'select', at: t })
@@ -467,7 +476,7 @@ function intro() {
 
 function clearLog() {
   if (mode === 'future') { answering?.abort(); speaker.stop(); void future.enter(null).then(() => input.focus()).catch(oops); return }
-  const m = modal('清空对话？', h('p', {}, '只删除当前这组聊天内容，导入的记忆不受影响。'), h('div', { class: 'row end' }, h('button', { class: 'danger', onclick: act(async () => {
+  const m = modal('清空对话？', h('p', {}, '只删除当前这组聊天内容。导入的记忆和已经长到树上的话会留下。'), h('div', { class: 'row end' }, h('button', { class: 'danger', onclick: act(async () => {
     answering?.abort(); await del(`/p/${ctx.pid}/dialog?mode=${mode}`); m.close(); await history()
   }) }, '清空')))
 }
@@ -477,9 +486,11 @@ async function ask(raw: string, live = false) {
   if (!text || answering) return
   speaker.stop()
   const my = answering = new AbortController(), pid = ctx.pid
+  sprouts.clear()
   if (mode === 'future') {
     input.value = ''; grow(); send.textContent = '停止'; callState(); stageVoice('think'); energy(0.35)
     const said = await future.say(text, my.signal)
+    if (pid === ctx.pid) sprouts.watch()
     if (said) unheard = ''
     if (answering !== my) return
     answering = null; send.textContent = '发送'; stageVoice('idle'); energy(0); callState(); future.settled()
@@ -522,6 +533,7 @@ async function ask(raw: string, live = false) {
   }
   cancelAnimationFrame(drawn); draw()
   if (answering === my) { answering = null; send.textContent = '发送'; stageVoice('idle'); energy(0); callState() }
+  if (!DEMO && pid === ctx.pid && mode === 'jarvis') sprouts.watch()
   if (saved && pid === ctx.pid) await refresh().catch(oops)
 }
 

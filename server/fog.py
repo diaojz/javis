@@ -1,11 +1,12 @@
-"""The mist: one worry is one light in it. What was said there, what was guessed and what the person agreed to are kept apart,
-and none of it ever becomes a memory: chunks hold only what really happened."""
+"""The mist: one worry is one light in it. What was said there, what was guessed and what the person agreed to are kept apart.
+Of all this only what the person said, in their own words, can become a memory (grow.py). Nothing the self of 2030 says, no
+guess and no light ever does, agreed to or not."""
 import json, time, traceback
 from datetime import datetime
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from . import future, store
+from . import future, grow, store
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fogs(id INTEGER PRIMARY KEY, title TEXT NOT NULL, opened REAL NOT NULL, seen REAL NOT NULL, private INT NOT NULL DEFAULT 0);
@@ -106,7 +107,7 @@ def look(pid: str, fid: int):
 def forget(pid: str, fid: int):
     v = _v(pid)
     _fog(v, fid)
-    _write(v, ("DELETE FROM fogs WHERE id=?", (fid,)))
+    _write(v, ("DELETE FROM fogs WHERE id=?", (fid,)), grow.hush(f"fog:{fid}"))
     return {"ok": True}
 
 
@@ -143,6 +144,9 @@ def _speak(v, f, text):
             if reading.get("unsaid") and not danger:
                 _write(v, ("INSERT INTO fog_guesses(fog,turn,text,sources,ts) VALUES(?,?,?,?,?)",
                            (fid, tid, reading["unsaid"], json.dumps([_source(hits[i - 1]) for i in dict.fromkeys(reading["basis"])], ensure_ascii=False), time.time())))
+            if not danger:
+                grow.recalled(v, text, out, hits, src=f"fog:{fid}:{now}", ts=now, private=bool(_fog(v, fid)["private"]))
+            grow.wake(v)
             yield "done", _view(v, _fog(v, fid))
         else:
             yield ev, d

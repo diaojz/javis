@@ -118,16 +118,19 @@ export class Stage {
   }
   /** `fresh`: another person's tree, which grows from the ground. Otherwise new memories just fade in. */
   load(a: Atlas, hue: number, fresh = true) {
+    // The same map with a leaf more or less: everything hangs where it hung, so nothing fades and what is lit stays lit.
+    const same = !fresh && !!a.base && String(a.base) === String(this.tree.data?.base), lit = same && this.tree.u.uFocus.value > 0.5 ? this.lit : [], topic = same ? this.topic : -1
     this.setHue(hue)
     this.tree.load(a, hue)
+    if (lit.length && this.tree.mark(lit)) this.tree.u.uFocus.value = 1
     this.isles = a.clusters.map((c, i) => { const l = this.label(c.label, 'isle', () => this.onlabel({ kind: 'cluster', c: i })); l.el.title = `${c.count} 段记忆`; return l })
     this.refill()
     this.hover = null
-    this.topic = -1; this.close = []; this.screenAt = -1e9; this.screen = new Float32Array(a.points.length * 3)
-    if (fresh) { this.born = this.calm || !this.told ? 1 : 0.25; this.hurry = 1; if (this.told && this.want === 'tree' && a.points.length) this.oncue('grow') } else { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
+    this.topic = topic; this.close = []; this.screenAt = -1e9; this.screen = new Float32Array(a.points.length * 3)
+    if (fresh) { this.born = this.calm || !this.told ? 1 : 0.25; this.hurry = 1; if (this.told && this.want === 'tree' && a.points.length) this.oncue('grow') } else if (!same) { this.tree.u.uFade.value = 0; this.ease(this.tree.u.uFade, 1, 1.4) }
     if (!this.begun) { this.begun = true; this.resize(); void this.warm() }
     this.pace.poke(5000)
-    this.onlit(false)
+    this.onlit(lit.length > 0)
   }
   /** Prepares the shaders and pictures of the tree while the planet is still being looked at. Otherwise all of them are made in the very frame in which the tree starts to grow, and the picture stands still. */
   private async warm() {
@@ -188,6 +191,7 @@ export class Stage {
     return room && Math.abs(x - c.x) < room + w / 2 + 8 ? c.x + Math.sign(x - c.x || 1) * (room + w / 2 + 8) : x
   }
   private mid = new THREE.Vector3()
+  private lit: number[] = []
   months(m: [string, number][]) { this.tree.months(m) }
   private hue = 190
   private setHue(h: number) { this.hue = h; this.tree.setHue(h) }
@@ -198,7 +202,8 @@ export class Stage {
   highlight(ids: Iterable<number> | null, flow = false): number {
     this.pace.poke(4000)
     if (!ids) this.topic = -1
-    const n = ids ? this.tree.mark(ids) : 0, u = this.tree.u
+    this.lit = [...ids ?? []]
+    const n = this.lit.length ? this.tree.mark(this.lit) : 0, u = this.tree.u
     this.ease(u.uFocus, n ? 1 : 0, 0.45)
     if (n && !this.told) this.skip()
     if (n && flow && !this.calm) {
@@ -270,6 +275,13 @@ export class Stage {
   next(by: number) { const r = this.tree.ring, k = r.indexOf(this.topic); return r.length ? r[k < 0 ? (by > 0 ? 0 : r.length - 1) : (k + by + r.length) % r.length] : -1 }
   /** Light spreads from one memory. */
   ripple(id: number) { const i = this.tree.where(id); if (i === undefined) return; this.wave(this.tree.at(i, this.v)); this.oncue(this.tree.form === 'suit' ? 'blip' : 'bell', { n: id, pan: this.project(this.tree.at(i, this.v)).x / innerWidth * 1.4 - 0.7 }) }
+  /** A leaf has just grown: it shines for a while. White, not coral: nothing was found, something came. */
+  sprout(id: number) {
+    const i = this.tree.where(id)
+    if (i === undefined) return
+    this.ripple(id); this.fresh = { id, until: this.time + 7 }; this.pace.poke(8000)
+  }
+  private fresh: { id: number; until: number } | null = null
   /** Walk up to a topic. */
   visit(c: number) {
     const h = this.tree.homes[c]
@@ -486,7 +498,9 @@ export class Stage {
   /** Decide which connections should live now: the pointer to what it touches, that memory to its real relatives. */
   private reach(now: number) {
     const w = this.wants = [] as Want[], t = this.tree, aim = this.aimAt, i = this.hover?.kind === 'memory' ? t.where(this.hover.id) : undefined
-    t.hold(i !== undefined && t.apart.to < 0.5 ? i : -1)
+    if (this.fresh && this.time > this.fresh.until) this.fresh = null
+    const lead = i ?? (this.fresh ? t.where(this.fresh.id) : undefined)
+    t.hold(lead !== undefined && t.apart.to < 0.5 ? lead : -1)
     if (this.held || t.apart.to > 0.5) return
     const at = (i: number) => t.at(i, new THREE.Vector3()), from = (to: THREE.Vector3) => {
       // The pointer, placed in the scene at the depth of what it reaches for.

@@ -8,7 +8,7 @@ import { thin, vale } from './spirit'
 import type { Thin } from './spirit'
 import { tone } from './wood'
 import { clamp, hash, smooth, Spring } from './spring'
-import { cloud } from './wood'
+import { joined, kin } from './wood'
 
 /** The same memories in two shapes: an old ginkgo, or data around a helmet. */
 export type Form = 'tree' | 'suit'
@@ -114,17 +114,17 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     this.index = new Map(a.points.map((p, i) => [p[0], i]))
     this.setHue(hue)
     this.u.uHot.value.fill(0); this.u.uFocus.value = 0; this.u.uQuery.value = 2; this.u.uArrive.value = 1
-    const n = a.points.length
+    const n = a.points.length - (a.late ?? 0)
     // Many memories: smaller spirits, so that the crown stays readable.
     this.u.uSize.value = clamp(Math.sqrt(900 / Math.max(1, n)), 0.42, 1.1)
     // Light adds up: past some hundreds, only a share of the strands is drawn (and any that matter), and each spirit is fainter.
     this.u.uMany.value = Math.min(1, 900 / Math.max(1, n))
-    this.hot = new Float32Array(n)
+    this.hot = new Float32Array(a.points.length)
     this.near = a.points.map(() => [])
     for (const [x, y] of a.edges) { this.near[x]?.push(y); this.near[y]?.push(x) }
     const suit = this.form === 'suit'
     this.u.uForm.value = suit ? 1 : 0; for (const o of this.wood) o.visible = !suit; this.dust.visible = true
-    if (suit) { this.layout(); this.wire(); if (n) this.seat(hue); this.buildDeck() } else { this.u.uW.value.set(0, 0, 0); this.grow(hue) }
+    if (suit) { this.layout(); this.wire(); if (a.points.length) this.seat(hue); this.buildDeck() } else { this.u.uW.value.set(0, 0, 0); this.grow(hue) }
     this.buildPosts()
     this.setDensity(this.density)
   }
@@ -134,12 +134,12 @@ void main(){ vec2 p=gl_PointCoord*2.0-1.0; float d=length(p), a=atan(p.y,p.x); i
     const a = this.data, n = a.points.length, { order, share, at } = stand(a), K = at.length, arms = Math.max(1, Math.min(7, a.kinds?.length ?? 1)), tint = new Float32Array(n * 3), arm = new Uint8Array(n), c = new THREE.Color()
     this.homes = at.map(h => V(h.x, h.y, h.z)); this.sizes = at.map(h => h.size); this.ring = a.clusters.length ? order : []
     this.p4 = new Float32Array(n * 4); this.isle = new Float32Array(n * 3); this.limb = new Float32Array(n * 3); this.seeds = Float32Array.from({ length: n }, (_, i) => hash(i + 0.5))
-    const lists: number[][] = at.map(() => []); a.points.forEach((p, i) => lists[clamp(p[5], 0, K - 1)].push(i))
-    lists.forEach((l, k) => { const q = cloud(l.map(i => a.points[i].slice(1, 5) as number[]), at[k].size, k, FLAT); l.forEach((i, j) => { this.p4.set(q.subarray(j * 4, j * 4 + 4), i * 4); this.isle.set([at[k].x, at[k].y, at[k].z], i * 3) }) })
+    const old = n - (a.late ?? 0), lists: number[][] = at.map(() => []); a.points.forEach((p, i) => lists[clamp(p[5], 0, K - 1)].push(i))
+    lists.forEach((l, k) => { const q = joined(l.map(i => a.points[i].slice(1, 5) as number[]), l.filter(i => i >= old).length, at[k].size, k, FLAT); l.forEach((i, j) => { this.p4.set(q.subarray(j * 4, j * 4 + 4), i * 4); this.isle.set([at[k].x, at[k].y, at[k].z], i * 3) }) })
     // New leaves are bright, old ones have sunk into their colour.
-    const when = a.points.map(p => p[6]).filter((t): t is number => t != null), first = Math.min(...when), span = Math.max(1, Math.max(...when) - first)
+    const when = a.points.slice(0, old).map(p => p[6]).filter((t): t is number => t != null), first = Math.min(...when), span = Math.max(1, Math.max(...when) - first)
     a.points.forEach((p, i) => {
-      const age = p[6] == null ? 0.5 : (p[6] - first) / span
+      const age = p[6] == null ? 0.5 : clamp((p[6] - first) / span, 0, 1)
       c.setHSL(((tone(hue, K, clamp(p[5], 0, K - 1)) + (hash(i) - 0.5) * 10 + 720) % 360) / 360, 0.86 + 0.08 * age, 0.30 + 0.26 * age ** 1.4); tint.set([c.r, c.g, c.b], i * 3); arm[i] = Math.min(arms - 1, Number(p[7] ?? 0))
     })
     this.ginkgo = new Ginkgo(this.host, a, at, share, { p4: this.p4, isle: this.isle, limb: this.limb, seeds: this.seeds, tint, hot: this.hot, arm })
@@ -196,11 +196,11 @@ void main(){ float d=length(vP), a=atan(vP.y,vP.x)/6.28318+0.5, g; if(d>1.0) dis
 
   /** Give every memory its place, its strand and its colour. */
   private seat(hue: number) {
-    const a = this.data, n = a.points.length, K = this.homes.length, arms = Math.max(1, Math.min(7, a.kinds?.length ?? 1))
+    const a = this.data, n = a.points.length, K = this.homes.length, arms = Math.max(1, Math.min(7, a.kinds?.length ?? 1)), old = n - (a.late ?? 0)
     const tint = new Float32Array(n * 3), row = new Float32Array(n), arm = new Float32Array(n), c = new THREE.Color()
     this.p4 = new Float32Array(n * 4); this.isle = new Float32Array(n * 3); this.limb = new Float32Array(n * 3); this.seeds = Float32Array.from({ length: n }, (_, i) => hash(i + 0.5))
     const spread = a.clusters.map((k, i) => {
-      const d = a.points.filter(p => p[5] === i).map(p => Math.hypot(p[1] - k.center[0], p[2] - k.center[1], p[3] - k.center[2], p[4] - (k.center[3] ?? 0))).sort((x, y) => x - y)
+      const d = a.points.slice(0, old).filter(p => p[5] === i).map(p => Math.hypot(p[1] - k.center[0], p[2] - k.center[1], p[3] - k.center[2], p[4] - (k.center[3] ?? 0))).sort((x, y) => x - y)
       return d[Math.floor(d.length * 0.88)] || 1
     })
     const rows: number[][] = this.homes.map(() => [])
@@ -208,9 +208,13 @@ void main(){ float d=length(vP), a=atan(vP.y,vP.x)/6.28318+0.5, g; if(d>1.0) dis
       const k = Math.min(K - 1, Math.max(0, p[5])), q = a.clusters[p[5]]?.center ?? [0, 0, 0, 0], home = this.homes[k], r = this.sizes[k], s0 = r / (spread[k] || 1)
       const o = [p[1] - q[0], p[2] - q[1], p[3] - q[2], p[4] - (q[3] ?? 0)], far = Math.hypot(...o) * s0 / r, s = s0 * (far > 1.35 ? 1.35 / far : 1)
       this.p4.set(o.map(v => v * s), i * 4); this.isle.set([home.x, home.y, home.z], i * 3)
-      rows[k].push(i)
+      if (i < old) rows[k].push(i)
     })
     rows.forEach((r, k) => this.loosen(r, this.sizes[k]))
+    for (let i = old; i < n; i++) {                 // newcomers float beside their kin, and nobody makes room
+      const k = Math.min(K - 1, Math.max(0, a.points[i][5])), j = rows[k][kin(a.points[i].slice(1, 5) as number[], rows[k].map(o => a.points[o].slice(1, 5) as number[]))] ?? i, d = 0.9 * this.sizes[k] / Math.cbrt(rows[k].length + 1), t = i * 2.39996
+      this.p4.set([this.p4[j * 4] + Math.sin(t) * d, this.p4[j * 4 + 1] + (hash(i) - 0.5) * d, this.p4[j * 4 + 2] + Math.cos(t) * d, this.p4[j * 4 + 3]], i * 4)
+    }
     a.points.forEach((p, i) => {
       const k = Math.min(K - 1, Math.max(0, p[5])), home = this.homes[k]
       this.limb.set([home.x, home.y, home.z], i * 3)

@@ -33,17 +33,20 @@ def _load(v):
     n = len(v.index)
     ver = v.db.execute("SELECT coalesce(max(id),0) FROM chunks").fetchone()[0]
     with _lock:
-        key, f = [RECIPE, n, ver], v.dir / "atlas.json"
+        key, f, old = [RECIPE, n, ver], v.dir / "atlas.json", None
         if (cached := getattr(v, "_atlas", None)) and cached[0] == key:
             return cached
         try:
-            head, body = f.read_bytes().split(b"\n", 1)
-            if json.loads(head) == key:
-                v._atlas = (key, json.loads(body), body)
-                return v._atlas
+            if not cached:
+                head, body = f.read_bytes().split(b"\n", 1)
+                old = (json.loads(head), json.loads(body), body)
+                if old[0] == key and old[1]["late"] <= few(old[1]):      # a start is the moment to draw it anew
+                    v._atlas = old
+                    return old
         except (OSError, ValueError):
             pass
-        out = _build(v, n)
+        old = cached or old
+        out = old and old[0][0] == RECIPE and _add(v, old[1], n, bool(cached)) or _build(v, n) | {"base": [n, ver], "late": 0}
         body = json.dumps(out, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
         v._atlas = (key, out, body)
         try:
@@ -53,6 +56,34 @@ def _load(v):
         except OSError as e:                        # a full disk costs the next start a second, not this one its map
             print("记忆地图没存下来：", e)
         return v._atlas
+
+
+def few(m) -> int:
+    """So many newcomers a map can carry before it should be drawn again."""
+    return max(8, m["base"][0] // 20)
+
+
+def _add(v, old, n, awake) -> dict | None:
+    """The old map with the leaves that conversations grew since it was drawn. A new map puts everything somewhere else, and nobody
+    wants the whole tree to jump because they said a sentence. So a new leaf gets a place beside the memory most like it, at the
+    end of the list (the last `late` points), and all others keep theirs. None when the map has to be drawn again: something else was added or
+    removed, or too many leaves have come. While somebody is looking (`awake`) more of them are let in than after a start."""
+    n0, top = old["base"]
+    if not old["points"] or v.db.execute("SELECT count(*) FROM chunks WHERE id<=?", (top,)).fetchone()[0] != n0:
+        return None
+    new = v.db.execute("SELECT c.id,c.vec,c.ts,c.kind,d.source FROM chunks c JOIN docs d ON d.id=c.doc_id WHERE c.id>? ORDER BY c.id", (top,)).fetchall()
+    if len(new) > few(old) + (n0 // 2 if awake else 0) or any(r["source"] != "dialog" for r in new):
+        return None
+    base = old["points"][:len(old["points"]) - old["late"]]
+    at, had, points = {p[0]: p for p in base}, {p[0]: p for p in old["points"]}, list(base)
+    for r in new:
+        if not (p := had.get(r["id"])):
+            near = (int(i) for i in v.index.search(np.frombuffer(r["vec"], np.float16).astype(np.float32), min(200, n)).keys)
+            kin = next((at[i] for i in near if i in at), base[0])
+            kind = old["kinds"].index(r["kind"]) if r["kind"] in old["kinds"] else len(old["kinds"])      # past the end: a kind this map has no root for yet
+            p = [r["id"], *kin[1:6], r["ts"], kind]
+        points.append(p)
+    return old | {"total": n, "points": points, "late": len(new)}
 
 
 def _build(v, n):

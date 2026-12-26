@@ -120,7 +120,7 @@ export class Future {
     return row
   }
   private wipe() {
-    const id = this.fog!.id, m = modal('抹去这段对话？', h('p', {}, '这里说过的话、推断和点亮的句子都会删除，不能恢复。你的记忆不受影响。'), h('div', { class: 'row end' },
+    const id = this.fog!.id, m = modal('抹去这段对话？', h('p', {}, '这里说过的话、推断和点亮的句子都会删除，不能恢复。你的记忆不受影响，已经长到树上的话也会留下。'), h('div', { class: 'row end' },
       h('button', { class: 'danger', type: 'button', onclick: act(async () => { await del(`${this.base}/${id}`); m.close(); await this.load(); if (this.on) await this.enter(null) }) }, '抹去')))
   }
   /** What stays is said by the person alone; an inference only counts once they agree to it. */

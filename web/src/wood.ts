@@ -221,6 +221,31 @@ export function cloud(ps: number[][], size: number, seed: number, flat: number):
   return out
 }
 
+/** The one of these that a newcomer is most like. */
+export function kin(p: number[], ps: number[][]): number {
+  let best = 0, least = Infinity
+  ps.forEach((q, i) => { const d = q.reduce((s, x, k) => s + (x - p[k]) ** 2, 0); if (d < least) { least = d; best = i } })
+  return best
+}
+/** The same cloud with newcomers, the last `late` of `ps`: each hangs in the widest gap beside its kin, and nobody who was there moves. */
+export function joined(ps: number[][], late: number, size: number, seed: number, flat: number): Float32Array {
+  const n = ps.length, old = ps.slice(0, n - late), out = new Float32Array(n * 4), gap = 1.72 * size / Math.sqrt(Math.max(4, old.length))
+  out.set(cloud(old, size, seed, flat))
+  for (let i = old.length; i < n; i++) {
+    const j = old.length ? kin(ps[i], old) * 4 : 0, x = out[j], z = out[j + 2], up = out[j + 1] - dome(Math.hypot(x, z), size) / flat
+    let best = [x, z], most = -Infinity
+    for (let k = 0; k < 36; k++) {
+      const a = k * 2.39996 + i, r = gap * (0.45 + 0.25 * (k % 3)), X = x + Math.sin(a) * r, Z = z + Math.cos(a) * r
+      if (Math.hypot(X, Z) > size * rim(Math.atan2(X, Z), seed)) continue
+      let room = gap
+      for (let o = 0; o < i; o++) room = Math.min(room, Math.hypot(out[o * 4] - X, out[o * 4 + 2] - Z))
+      if (room - 0.1 * r > most) { most = room - 0.1 * r; best = [X, Z] }
+    }
+    out.set([best[0], dome(Math.hypot(...best), size) / flat + up, best[1], out[j + 3]], i * 4)
+  }
+  return out
+}
+
 /** The way light takes to one leaf: its root, the trunk, the limb of its topic, every fork, the leaf. `n` points, evenly spaced along `w`. */
 export function route(cs: Cord[], twigs: Twig[], topic: number, arm: number, twig: number, leaf: Vector3, n: number): Vector3[] {
   const limb = cs.find(c => c.topic === topic && c.main) ?? cs[0], root = cs.find(c => c.arm === arm) ?? limb, chain: Twig[] = []

@@ -6,7 +6,7 @@ from . import alias, config, embed, ingest, media
 
 WEEK = "一二三四五六日"
 KIND = {"chat": "聊天", "note": "笔记", "post": "发帖", "voice": "语音", "video": "视频", "image": "照片", "call": "通话", "mail": "邮件",
-        "event": "日程", "contact": "联系人", "web": "浏览", "interview": "访谈"}
+        "event": "日程", "contact": "联系人", "web": "浏览", "interview": "访谈", "said": "使用者在对话中说的原话（计划、猜测、听说都不算已经发生）"}
 
 
 class LLMError(RuntimeError):
@@ -281,6 +281,11 @@ def chat(v, text: str, mode="jarvis", voice=False):
             db.execute("INSERT INTO dialog(role,mode,text,sources,ts,private) VALUES('user',?,?,'[]',?,?)", (mode, text, now, kept))
             db.execute("INSERT INTO dialog(role,mode,text,sources,ts,private) VALUES('assistant',?,?,?,?,?)",
                        (mode, out, json.dumps([h["id"] for h in hits]), now, kept))
+        if mode == "jarvis":
+            from . import grow                      # it asks the model through this module
+            # Not from the twin: whoever talks to it may be somebody else
+            grow.recalled(v, text, out, hits, src=f"dialog:{now}", ts=now, private=kept)
+            grow.wake(v)
     yield "done", {"first_ms": round(((first or t0) - t0) * 1000), "total_ms": round((time.perf_counter() - t0) * 1000)}
 
 

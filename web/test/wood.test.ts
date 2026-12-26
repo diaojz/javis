@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Vector3 } from 'three'
 import { GROUND } from '../src/glsl.ts'
-import { cloud, cords, fork, FORK, melt, pads, route, TIP, tone, type Twig } from '../src/wood.ts'
+import { cloud, cords, fork, FORK, joined, melt, pads, route, TIP, tone, type Twig } from '../src/wood.ts'
 
 const shares = [0.3, 0.2, 0.16, 0.13, 0.1, 0.07, 0.04]
 const points = (n: number) => Array.from({ length: n }, (_, i) => [Math.sin(i * 1.7), Math.cos(i * 2.3) * 0.6, Math.sin(i * 0.9 + 1) * 0.4, Math.cos(i * 3.1) * 0.3])
@@ -81,6 +81,20 @@ test('limbs never bulge like a bent pipe, and no root is seen end on from the fr
       if (c.main) assert.ok(Math.max(...limb.map(p => p.y)) <= Math.max(a, b) + 0.13, `limb ${K}/${arms}/${c.topic}`)
       const tip = c.p[0], foot = c.p[18], turn = Math.abs(Math.atan2(tip.x - foot.x, tip.z - foot.z))
       assert.ok(turn > 0.3, `root ${K}/${arms}: ${turn.toFixed(2)}`)
+    }
+  }
+})
+
+test('newcomers find a free place in the cloud, and nobody who was there moves', () => {
+  for (const n of [3, 12, 200]) {
+    const ps = points(n), size = 0.6, old = cloud(ps, size, 2, 0.5), gap = 1.72 * size / Math.sqrt(Math.max(4, n))
+    const more = [...ps, ps[1], ps[1], ps[2]], all = joined(more, 3, size, 2, 0.5)
+    assert.deepEqual(all.slice(0, n * 4), old, `${n} leaves stay`)
+    assert.deepEqual(joined(more.slice(0, -1), 2, size, 2, 0.5), all.slice(0, (n + 2) * 4), 'also when the last one is taken back')
+    for (let i = n; i < n + 3; i++) {
+      const k = i < n + 2 ? 1 : 2, d = (j: number) => Math.hypot(all[i * 4] - all[j * 4], all[i * 4 + 2] - all[j * 4 + 2])
+      assert.ok(all.slice(i * 4, i * 4 + 4).every(Number.isFinite) && d(k) < gap * 1.1, 'beside its kin')
+      for (let j = 0; j < i; j++) assert.ok(d(j) > gap * 0.2, `${n}: ${i} does not cover ${j}`)
     }
   }
 })

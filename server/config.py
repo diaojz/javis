@@ -34,6 +34,7 @@ DEFAULTS = {
     "speech_rate": 210,
     "whisper": "mlx-community/whisper-large-v3-turbo",
     "caption_media": True,
+    "grow": True,                               # what somebody says in a conversation grows into the tree (grow.py)
     "active": "",
 }
 _lock = threading.Lock()

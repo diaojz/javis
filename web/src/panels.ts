@@ -122,9 +122,23 @@ const feed: Panel = async (c, box, alive) => {
   addEventListener('jarvis:jobs', onjobs)
   drawJobs()
 
+  /** Every sentence is a document of its own, so all of them share one line that opens. */
+  function said(d: Doc) {
+    const rows = h('div', {}), all = h('details', { class: 'leaves' }, h('summary', {}, h('span', { class: 'name' }, d.title), h('span', { class: 'step' }, `${num(d.leaves!)} 句你说过的话 · ${day(d.added)}`)), rows)
+    all.addEventListener('toggle', () => { if (all.open && !rows.childElementCount) void draw().catch(e => toast(e.message, true)) })
+    const draw = async () => {
+      const ls = await get<Doc[]>(`/p/${c.pid}/docs?source=dialog`)
+      rows.replaceChildren(...ls.map(l => {
+        const row: HTMLElement = h('div', { class: 'doc' }, h('button', { type: 'button', class: 'said', onclick: () => c.open(l.chunk!) }, l.text ?? ''), h('span', { class: 'step' }, `${day(l.added)}${l.private ? ' · 只留本机' : ''}`),
+          h('button', { type: 'button', class: 'ghost', 'aria-label': `撤回「${(l.text ?? '').slice(0, 20)}」`, onclick: act(async () => { await del(`/p/${c.pid}/docs/${l.id}`); row.remove(); await c.refresh(); if (alive() && !rows.childElementCount) await list() }) }, '撤回'))
+        return row
+      }))
+    }
+    return all
+  }
   async function list() {
     const ds = await get<Doc[]>(`/p/${c.pid}/docs`)
-    docs.replaceChildren(...(ds.length ? ds.map(d => h('div', { class: 'doc' },
+    docs.replaceChildren(...(ds.length ? ds.map(d => d.leaves ? said(d) : h('div', { class: 'doc' },
       h('span', { class: 'name' }, d.title), h('span', { class: 'step' }, `${KIND[d.kind] ?? d.kind} · ${num(d.chunks)} 段 · ${day(d.added)}${d.private ? ' · 只留本机' : ''}`),
       h('button', { class: 'ghost', type: 'button', 'aria-label': `删除 ${d.title}`, onclick: () => {
         const m = modal('删除这份资料？', h('p', {}, `「${d.title}」和它的 ${num(d.chunks)} 段记忆会从 JARVIS 里删除，不能恢复。你电脑上的原文件不受影响。`),
@@ -394,6 +408,7 @@ const settings: Panel = async (c, box, alive) => {
   const syncSpeech = () => { relayBox.hidden = speech.value !== 'relay'; geminiBox.hidden = speech.value !== 'gemini'; ownBox.hidden = !relayBox.hidden && !geminiBox.hidden; sysBox.hidden = speech.value === 'local' && !!speaker.value }
   speech.addEventListener('change', syncSpeech); speaker.addEventListener('change', syncSpeech); syncSpeech()
   const caption = h('input', { type: 'checkbox', checked: s.caption_media })
+  const learn = h('input', { type: 'checkbox', checked: s.grow, onchange: () => { void save({ grow: learn.checked }).then(() => toast(learn.checked ? '以后你在对话里说的话会长成叶子' : '不再从对话里记'), e => { learn.checked = !learn.checked; toast(e.message, true) }) } })
   const save = async (b: Partial<Omit<Settings, 'api_key' | 'speech_key'>> & { api_key?: string; speech_key?: string }) => { c.sys.settings = await patch<Settings>('/settings', b) }
 
   box.append(
@@ -412,6 +427,8 @@ const settings: Panel = async (c, box, alive) => {
       const r = await post<{ model: string; voice_model: string; local: boolean; text: string }>('/check/llm')
       toast(`${r.model}${r.voice_model !== r.model ? ` 和 ${r.voice_model}` : ''}（${r.local ? '本机' : '云端'}）：${r.text}`)
     }) }, '保存并测试')),
+    h('h3', {}, '对话'), h('label', { class: 'check' }, learn, '把我在对话里说的话长成记忆'),
+    h('p', { class: 'hint' }, '只收你自己的原话，不收 JARVIS、2030 和分身说的，每一片都能撤回。私密对话只交给本机模型。'),
     h('h3', {}, '语音'), field('服务', speech), geminiBox, relayBox, ownBox,
     h('label', { class: 'check' }, caption, '导入照片和视频时，用本机模型描述画面'),
     h('div', { class: 'row end' }, h('button', { type: 'button', onclick: act(async () => {

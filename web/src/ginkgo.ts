@@ -5,7 +5,7 @@ import { SHADE, SKY } from './light'
 import { clamp, hash } from './spring'
 import { aura } from './spirit'
 import type { Thin } from './spirit'
-import { bezier, cords, dome, FOOT, fork, melt, pads, rim, route, tone } from './wood'
+import { bezier, cords, dome, FOOT, fork, kin, melt, pads, rim, route, tone } from './wood'
 import type { Body, Cord, Pad, Twig } from './wood'
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z)
@@ -93,11 +93,11 @@ export class Ginkgo {
   private leafAt: (i: number) => THREE.Vector3
 
   constructor(private h: Host, private a: Atlas, private at: Pad[], share: number[], private s: Seats) {
-    const n = a.points.length, arms = Math.max(1, Math.min(7, a.kinds?.length ?? 1))
+    const n = a.points.length, old = n - (a.late ?? 0), arms = Math.max(1, Math.min(7, a.kinds?.length ?? 1))
     ;({ cs: this.cs, body: this.body } = timber(at, share, arms))
     this.leafAt = i => { const p = s.p4, k = 3.2 / Math.max(3.2 - p[i * 4 + 3], 1); return V(s.isle[i * 3] + p[i * 4] * k, s.isle[i * 3 + 1] + p[i * 4 + 1] * k * FLAT, s.isle[i * 3 + 2] + p[i * 4 + 2] * k) }
     this.owner = new Int32Array(Math.max(n, at.length * 60)).fill(-1)
-    const lists: number[][] = at.map(() => []); a.points.forEach((p, i) => lists[clamp(p[5], 0, at.length - 1)].push(i))
+    const lists: number[][] = at.map(() => []); a.points.slice(0, old).forEach((p, i) => lists[clamp(p[5], 0, at.length - 1)].push(i))
     at.forEach((h, k) => {
       const c = this.cs.find(c => c.topic === k && c.main)!, end = c.p[c.p.length - 1], dir = end.clone().sub(c.p[c.p.length - 6]).normalize()
       if (n) { fork(lists[k], this.leafAt, end, dir, k, 3, this.twigs, this.owner); return }
@@ -105,6 +105,8 @@ export class Ginkgo {
       const wait = Array.from({ length: 48 }, (_, i) => { const a = i * 2.39996, l = h.size * Math.sqrt((i + 0.5) / 48) * rim(a, k); return V(h.x + Math.sin(a) * l, h.y + dome(l, h.size), h.z + Math.cos(a) * l) })
       fork(wait.map((_, i) => k * 48 + i), i => wait[i - k * 48], end, dir, k, 3, this.twigs, this.owner)
     })
+    // Newcomers hang on the twig of the leaf next to them, so that the wood does not move either.
+    for (let i = old; i < n; i++) { const l = lists[clamp(a.points[i][5], 0, at.length - 1)]; if (l.length) this.owner[i] = this.owner[l[kin(this.leafAt(i).toArray(), l.map(j => this.leafAt(j).toArray()))]] }
     for (let i = 0; i < n; i++) { const t = this.twigs[this.owner[i]]; if (t) s.limb.set([t.p[3].x, t.p[3].y, t.p[3].z], i * 3) }
     this.buildWood(); this.buildTwigs(); this.buildSpare(n); this.buildFalling()
     if (n) { this.buildLeaves(); this.buildStalks() }

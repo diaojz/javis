@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
-from . import atlas, brain, config, demo, embed, fog, handoff, ingest, media, mock, pack, store, tts
+from . import atlas, brain, config, demo, embed, fog, grow, handoff, ingest, media, mock, pack, store, tts
 
 LOCAL = {"127.0.0.1", "localhost", "[::1]"}
 
@@ -41,6 +41,7 @@ async def life(_):
     config.VAULTS.mkdir(parents=True, exist_ok=True)
     config.save({})
     ingest.start()
+    grow.start()
     threading.Thread(target=warm, daemon=True).start()
     yield
 
@@ -162,6 +163,7 @@ class Settings(BaseModel):
     voice: str | None = None
     speech_rate: int | None = Field(None, ge=80, le=400)
     caption_media: bool | None = None
+    grow: bool | None = None
     active: str | None = None
 
 
@@ -340,6 +342,24 @@ def chunk(pid: str, cid: int):
     return r[cid]
 
 
+@app.get("/api/p/{pid}/chunk/{cid}/roots")
+def roots(pid: str, cid: int):
+    try:
+        return grow.roots(V(pid), cid)
+    except KeyError:
+        raise HTTPException(404, "这段记忆已不存在")
+
+
+@app.get("/api/p/{pid}/grown")
+def grown(pid: str, after: int | None = None):
+    """Leaves that grew out of conversations since chunk `after`, newest first, and whether more may be on the way. Without `after`: the last ones."""
+    v, busy = V(pid), grow.growing(pid)             # asked first: a leaf that comes in between is seen now or next time
+    last = v.db.execute("SELECT coalesce(max(id),0) FROM chunks").fetchone()[0]
+    ids = [r[0] for r in v.db.execute("SELECT c.id FROM chunks c JOIN docs d ON d.id=c.doc_id WHERE d.source='dialog' AND c.id>? ORDER BY c.id DESC LIMIT 50", (after or 0,))]
+    got = v.get(ids)
+    return {"growing": busy, "last": last, "leaves": [got[i] for i in ids if i in got]}
+
+
 @app.get("/api/p/{pid}/timeline")
 def timeline(pid: str, before: float | None = None, before_id: int | None = None, after: float | None = None, limit: int = 60):
     v, w, a = V(pid), "ts IS NOT NULL", []
@@ -383,8 +403,16 @@ def media_file(pid: str, doc: int):
 
 
 @app.get("/api/p/{pid}/docs")
-def docs(pid: str):
-    return [dict(r) for r in V(pid).db.execute("SELECT id,title,kind,source,added,chunks,chars,coalesce(json_extract(meta,'$.tier'),'')='local' private FROM docs ORDER BY id DESC LIMIT 1000")]
+def docs(pid: str, source: str | None = None):
+    """Leaves from conversations are one document each. In the whole list they are one line, `source=dialog` lists them."""
+    db, one = V(pid).db, source == "dialog"
+    rows = [dict(r) for r in db.execute("SELECT id,title,kind,source,added,chunks,chars,coalesce(json_extract(meta,'$.tier'),'')='local' private,"
+                                        "(SELECT substr(text,1,120) FROM chunks WHERE ?1 AND doc_id=docs.id) text,(SELECT id FROM chunks WHERE ?1 AND doc_id=docs.id) chunk "
+                                        "FROM docs WHERE (source='dialog')=?1 ORDER BY id DESC LIMIT 1000", (one,))]
+    if one:
+        return rows
+    said = db.execute("SELECT count(*) leaves,sum(chunks) chunks,sum(chars) chars,max(added) added FROM docs WHERE source='dialog'").fetchone()
+    return ([dict(said) | {"id": 0, "title": "对话里长出的记忆", "kind": "said", "source": "dialog", "private": 0}] if said["leaves"] else []) + rows
 
 
 @app.delete("/api/p/{pid}/docs/{doc}")
@@ -518,6 +546,8 @@ def dialog(pid: str, mode: str = "jarvis"):
 def clear_dialog(pid: str, mode: str = "jarvis"):
     with V(pid).tx() as db:
         db.execute("DELETE FROM dialog WHERE mode=?", (mode,))
+        if mode == "jarvis":
+            db.execute(*grow.hush("dialog"))
     return {"ok": True}
 
 

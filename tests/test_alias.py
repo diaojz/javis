@@ -1,7 +1,7 @@
 """发给云端之前隐去人名和号码，回来再换回；本机模型看到的是原文。"""
 import inspect, re, time
 import pytest
-from server import alias, brain, config, future
+from server import alias, brain, config, future, grow
 
 
 def test_names_and_numbers_leave_as_marks_and_come_back():
@@ -73,7 +73,7 @@ def test_the_local_model_reads_the_words_as_they_are(vault, monkeypatch):
 
 def test_every_call_says_whose_memories_it_carries():
     """A new call without `v` would send names out."""
-    for mod in (brain, future):
+    for mod in (brain, future, grow):
         src = inspect.getsource(mod)
         for m in re.finditer(r"(?<!def )(?:brain\.)?(?:complete|stream)\((?=\[|prompt|msgs)", src):
             depth, i = 1, m.end()

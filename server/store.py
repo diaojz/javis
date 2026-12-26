@@ -20,6 +20,9 @@ CREATE INDEX IF NOT EXISTS m_doc ON messages(doc_id); CREATE INDEX IF NOT EXISTS
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(body, content='', contentless_delete=1);
 CREATE TABLE IF NOT EXISTS dialog(id INTEGER PRIMARY KEY, role TEXT, mode TEXT, text TEXT, sources TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS bonds(id INTEGER PRIMARY KEY, a INT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE, b INT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, why TEXT NOT NULL, src TEXT NOT NULL, ts REAL NOT NULL, private INT NOT NULL DEFAULT 0, n INT NOT NULL DEFAULT 1, UNIQUE(a,b,kind,private));
+CREATE INDEX IF NOT EXISTS b_b ON bonds(b);
 """
 CJK = re.compile(r"[\u4e00-\u9fff]")
 STOP = set("的 了 是 我 你 他 她 它 们 在 和 与 有 就 都 也 不 吗 呢 吧 啊 什么 怎么 怎样 哪 哪些 哪个 谁 一个 这 那 这个 那个 "
@@ -50,6 +53,8 @@ class Vault:
         self.db.executescript(SCHEMA)
         if "private" not in {r[1] for r in self.db.execute("PRAGMA table_info(dialog)")}:      # vaults made before the tiers
             self.db.execute("ALTER TABLE dialog ADD COLUMN private INT DEFAULT 0")
+        if self.kv("grow") is None:                                   # what was said before conversations could grow leaves stays what it was
+            self.set_kv("grow", {"open": time.time(), "local": time.time()})
         self.index = Index(ndim=embed.DIM, metric="cos", dtype="f16")
         f = self.dir / "vectors.usearch"
         if f.exists():
